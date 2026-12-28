@@ -1,0 +1,6 @@
+{
+  "name": "Sunny Planner",
+  "description": "A sunlit personal digital planner and life dashboard with an interactive 24-hour Sun & Moon Daily Dial, shifting ambient skies, animated companions, and eight interconnected spaces for Today, Calendar, Plans, Health, Money, Family, Library, and Journal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

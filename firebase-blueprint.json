@@ -1,0 +1,295 @@
+{
+  "entities": {
+    "PlannerSettings": {
+      "title": "PlannerSettings",
+      "description": "User preferences for sky mode, daily water target, monthly budget, and audio chimes.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "skyMode": { "type": "string", "enum": ["auto", "dawn", "day", "golden", "twilight", "night"] },
+        "waterGoal": { "type": "number" },
+        "monthlyBudget": { "type": "number" },
+        "soundEnabled": { "type": "boolean" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "seeded": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "skyMode", "waterGoal", "monthlyBudget", "soundEnabled", "displayName", "seeded", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Daily planner task scheduled on a specific date and optional hour slot.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "hour": { "type": "number" },
+        "duration": { "type": "number" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+        "category": { "type": "string", "maxLength": 40 },
+        "completed": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "date", "hour", "duration", "priority", "category", "completed", "notes", "createdAt", "updatedAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Scheduled calendar event displayed in Month, Week, and Day views.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "startHour": { "type": "number" },
+        "durationHours": { "type": "number" },
+        "category": { "type": "string", "enum": ["personal", "work", "health", "family", "creative"] },
+        "location": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "date", "startHour", "durationHours", "category", "location", "notes", "createdAt", "updatedAt"]
+    },
+    "Plan": {
+      "title": "Plan",
+      "description": "Personal goal or project organized in Idea, In Progress, or Completed stages.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["idea", "in_progress", "completed"] },
+        "dueDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "progress": { "type": "number" },
+        "milestones": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "status", "dueDate", "progress", "milestones", "notes", "createdAt", "updatedAt"]
+    },
+    "Habit": {
+      "title": "Habit",
+      "description": "Trackable daily wellness or productivity habit with completed date strings.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "target": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 30 },
+        "color": { "type": "string", "maxLength": 24 },
+        "completedDates": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "target", "unit", "color", "completedDates", "createdAt", "updatedAt"]
+    },
+    "HealthLog": {
+      "title": "HealthLog",
+      "description": "Daily health check-in covering hydration, sleep, movement, mood, and energy.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "waterGlasses": { "type": "number" },
+        "sleepHours": { "type": "number" },
+        "movementMinutes": { "type": "number" },
+        "mood": { "type": "string", "enum": ["radiant", "calm", "steady", "tired", "low"] },
+        "energy": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "date", "waterGlasses", "sleepHours", "movementMinutes", "mood", "energy", "notes", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Personal income or expense ledger entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "category": { "type": "string", "maxLength": 40 },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "amount", "type", "category", "date", "createdAt", "updatedAt"]
+    },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Household member profile displayed on the Family board.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "role": { "type": "string", "maxLength": 40 },
+        "color": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "role", "color", "createdAt", "updatedAt"]
+    },
+    "FamilyTask": {
+      "title": "FamilyTask",
+      "description": "Shared household chore or grocery shopping list item.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "kind": { "type": "string", "enum": ["chore", "shopping"] },
+        "assigneeId": { "type": "string", "maxLength": 128 },
+        "completed": { "type": "boolean" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "kind", "assigneeId", "completed", "dueDate", "createdAt", "updatedAt"]
+    },
+    "Book": {
+      "title": "Book",
+      "description": "Reading shelf book with cover art key, reading progress, rating, and takeaway notes.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["reading", "to_read", "finished"] },
+        "coverKey": { "type": "string", "enum": ["creative", "botanical", "celestial", "coastal", "editorial"] },
+        "pagesRead": { "type": "number" },
+        "totalPages": { "type": "number" },
+        "rating": { "type": "number" },
+        "takeaway": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "author", "status", "coverKey", "pagesRead", "totalPages", "rating", "takeaway", "createdAt", "updatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Daily reflection journal entry with mood, prompt, body, and bounded tags.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "mood": { "type": "string", "enum": ["radiant", "calm", "steady", "tired", "low"] },
+        "prompt": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "tags": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "date", "mood", "prompt", "body", "tags", "createdAt", "updatedAt"]
+    },
+    "ArchiveNote": {
+      "title": "ArchiveNote",
+      "description": "Subject-tagged study archive note with optional reference link and pin flag.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 60 },
+        "body": { "type": "string", "maxLength": 5000 },
+        "url": { "type": "string", "maxLength": 400 },
+        "pinned": { "type": "boolean" },
+        "updatedDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "subject", "body", "url", "pinned", "updatedDate", "createdAt", "updatedAt"]
+    },
+    "StudyAssignment": {
+      "title": "StudyAssignment",
+      "description": "Tracked assignment or exam for the Study Helper quest board.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 60 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "done": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "subject", "dueDate", "done", "createdAt", "updatedAt"]
+    },
+    "SavingsEntry": {
+      "title": "SavingsEntry",
+      "description": "Deposit logged into the animated Grolan savings jar.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "label", "amount", "date", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/plannerMeta/{docId}": {
+      "schema": { "$ref": "#/entities/PlannerSettings" },
+      "description": "Owner-scoped planner settings and ambient sky preferences."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Owner-scoped daily planner tasks and hourly agenda blocks."
+    },
+    "/users/{userId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "Owner-scoped calendar events across Month, Week, and Day views."
+    },
+    "/users/{userId}/plans/{planId}": {
+      "schema": { "$ref": "#/entities/Plan" },
+      "description": "Owner-scoped personal goals and multi-stage plans."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/Habit" },
+      "description": "Owner-scoped daily wellness and routine habits."
+    },
+    "/users/{userId}/healthLogs/{logId}": {
+      "schema": { "$ref": "#/entities/HealthLog" },
+      "description": "Owner-scoped daily health logs keyed by YYYY-MM-DD."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Owner-scoped income and expense budget ledger entries."
+    },
+    "/users/{userId}/familyMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/FamilyMember" },
+      "description": "Owner-scoped household members."
+    },
+    "/users/{userId}/familyTasks/{itemId}": {
+      "schema": { "$ref": "#/entities/FamilyTask" },
+      "description": "Owner-scoped shared chores and grocery list items."
+    },
+    "/users/{userId}/books/{bookId}": {
+      "schema": { "$ref": "#/entities/Book" },
+      "description": "Owner-scoped reading shelf books and reflections."
+    },
+    "/users/{userId}/journalEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Owner-scoped journal reflection entries."
+    },
+    "/users/{userId}/archiveNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/ArchiveNote" },
+      "description": "Owner-scoped study archive notes and resources."
+    },
+    "/users/{userId}/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/StudyAssignment" },
+      "description": "Owner-scoped study helper assignments and exam deadlines."
+    },
+    "/users/{userId}/savingsEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/SavingsEntry" },
+      "description": "Owner-scoped savings jar entries."
+    }
+  }
+}

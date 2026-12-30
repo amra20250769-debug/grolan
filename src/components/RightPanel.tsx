@@ -1,8 +1,11 @@
-import { FormEvent, useMemo, useState } from 'react';
-import { ArrowUp } from 'lucide-react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { ArrowUp, Check } from 'lucide-react';
 import { usePlanner } from '../context/PlannerContext';
 import { SkyThemeConfig } from '../lib/skyTheme';
+import { formatClockPreference, formatRelativeSchedule } from '../lib/dates';
 import { TodaySoFarRing } from './ui/TodaySoFarRing';
+
+const NOTE_TIMES_KEY = 'grolan-note-times-v1';
 
 interface RightPanelProps {
   theme: SkyThemeConfig;
@@ -10,74 +13,92 @@ interface RightPanelProps {
 
 const BAR_COLORS = ['#30a8e6', '#f05f9a', '#646e88', '#8b5cf6', '#f59e0b'];
 
-function formatClock24(hour: number): string {
-  const norm = ((hour % 24) + 24) % 24;
-  const h = Math.floor(norm);
-  const m = Math.round((norm - h) * 60) % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-}
-
-function formatCountdown(startHour: number, currentHour: number, duration: number): { label: string; isNow: boolean } {
-  if (currentHour >= startHour && currentHour < startHour + duration) {
-    return { label: 'Now', isNow: true };
-  }
-  const diff = startHour - currentHour;
-  if (diff <= 0) return { label: 'Done', isNow: false };
-  const totalMins = Math.round(diff * 60);
-  if (totalMins < 60) return { label: `${totalMins}m`, isNow: false };
-  const h = Math.floor(totalMins / 60);
-  const m = totalMins % 60;
-  return { label: m === 0 ? `${h}h` : `${h}h ${m}m`, isNow: false };
-}
-
 export function RightPanel({ theme }: RightPanelProps) {
-  const { data, dialHour, setDialHour, todayKey, getHealthLog, addJournalEntry, setActivePage } = usePlanner();
+  const { data, setDialHour, todayKey, getHealthLog, addJournalEntry, setActivePage, toggleTask } = usePlanner();
   const [noteDraft, setNoteDraft] = useState('');
+  const [realNow, setRealNow] = useState(() => new Date());
+  const [noteTimes, setNoteTimes] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem(NOTE_TIMES_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    const id = window.setInterval(() => setRealNow(new Date()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const healthToday = getHealthLog(todayKey);
 
+  // Pull real pending tasks, upcoming events & overdue items sorted chronologically
   const upcomingItems = useMemo(() => {
-    const todayEvents = data.events
-      .filter((e) => e.date === todayKey)
+    const allEvents = data.events
+      .filter((e) => e.date >= todayKey)
       .map((e) => ({
         id: `ev-${e.id}`,
+        rawId: e.id,
+        kind: 'event' as const,
+        dateKey: e.date,
         title: e.title,
         hour: e.startHour,
         duration: e.durationHours || 1,
-        subtitle: e.location ? `${formatClock24(e.startHour)}, ${e.location}` : formatClock24(e.startHour),
+        subtitle: `${e.date === todayKey ? '' : `${e.date.slice(5)} · `}${formatClockPreference(e.startHour)}${e.location ? `, ${e.location}` : ''}`,
       }));
-    const todayTasks = data.tasks
-      .filter((t) => t.date === todayKey && !t.completed)
+
+    const pendingTasks = data.tasks
+      .filter((t) => !t.completed)
       .map((t) => ({
         id: `tk-${t.id}`,
+        rawId: t.id,
+        kind: 'task' as const,
+        dateKey: t.date,
         title: t.title,
         hour: t.hour,
         duration: t.duration || 0.75,
-        subtitle: formatClock24(t.hour),
+        subtitle: `${t.date === todayKey ? '' : `${t.date.slice(5)} · `}${formatClockPreference(t.hour)}`,
       }));
-    return [...todayEvents, ...todayTasks]
-      .sort((a, b) => a.hour - b.hour)
-      .slice(0, 3);
+
+    return [...allEvents, ...pendingTasks]
+      .sort((a, b) => {
+        if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+        return a.hour - b.hour;
+      })
+      .slice(0, 4);
   }, [data.events, data.tasks, todayKey]);
 
   const waterPct = Math.min(100, (healthToday.waterGlasses / Math.max(1, data.settings.waterGoal)) * 100);
-  const stepsCount = Math.min(12000, Math.round(healthToday.movementMinutes * 118));
+  const stepsCount = Math.min(18000, Math.round((healthToday.movementMinutes || 0) * 118));
   const stepsPct = Math.min(100, (stepsCount / 8000) * 100);
   const habitsDone = data.habits.filter((h) => h.completedDates.includes(todayKey)).length;
   const habitsPct = data.habits.length > 0 ? Math.min(100, (habitsDone / data.habits.length) * 100) : 0;
 
   const quickNotes = useMemo(() => {
-    return data.journalEntries.slice(0, 3).map((entry, idx) => ({
-      id: entry.id,
-      time: idx === 0 ? '08:12' : idx === 1 ? '08:40' : '11:05',
-      text: entry.body.length > 72 ? `${entry.body.slice(0, 72)}…` : entry.body,
-    }));
-  }, [data.journalEntries]);
+    return data.journalEntries.slice(0, 3).map((entry) => {
+      const exactTime = noteTimes[`${entry.date}:${entry.body.slice(0, 32)}`] || noteTimes[entry.id];
+      return {
+        id: entry.id,
+        time: exactTime || entry.date.slice(5),
+        text: entry.body.length > 72 ? `${entry.body.slice(0, 72)}…` : entry.body,
+      };
+    });
+  }, [data.journalEntries, noteTimes]);
 
   const handleAddNote = (e: FormEvent) => {
     e.preventDefault();
     const text = noteDraft.trim();
     if (!text) return;
+    const now = new Date();
+    const stamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const nextTimes = { ...noteTimes, [`${todayKey}:${text.slice(0, 32)}`]: stamp };
+    setNoteTimes(nextTimes);
+    try {
+      localStorage.setItem(NOTE_TIMES_KEY, JSON.stringify(nextTimes));
+    } catch {
+      // ignore
+    }
     addJournalEntry({
       title: text.slice(0, 36),
       date: todayKey,
@@ -107,61 +128,91 @@ export function RightPanel({ theme }: RightPanelProps) {
           <h2 className="text-[22px] font-normal tracking-tight" style={{ color: theme.textPrimary }}>
             Coming up
           </h2>
+          <button
+            type="button"
+            onClick={() => setActivePage('calendar')}
+            className="text-[11px] font-medium cursor-pointer opacity-75 hover:opacity-100"
+            style={{ color: theme.textSecondary }}
+          >
+            View all
+          </button>
         </div>
 
         <div className="space-y-2.5">
           {upcomingItems.length === 0 ? (
-            <div
-              className="rounded-2xl p-4 text-xs"
+            <button
+              type="button"
+              onClick={() => setActivePage('calendar')}
+              className="w-full rounded-2xl p-4 text-xs text-left cursor-pointer hover:opacity-90"
               style={{
                 background: theme.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.82)',
                 color: theme.textMuted,
               }}
             >
-              No blocks scheduled yet today.
-            </div>
+              No pending tasks or events. Tap to add one!
+            </button>
           ) : (
             upcomingItems.map((item, idx) => {
-              const badge = formatCountdown(item.hour, dialHour, item.duration);
+              const badge = formatRelativeSchedule(item.dateKey, item.hour, item.duration, realNow);
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => setDialHour(item.hour)}
-                  className="w-full text-left rounded-[20px] px-3.5 py-3 flex items-center gap-3 cursor-pointer transition-transform hover:-translate-y-0.5"
+                  onClick={() => {
+                    if (item.dateKey === todayKey) setDialHour(item.hour);
+                    else setActivePage('calendar');
+                  }}
+                  className="w-full text-left rounded-[20px] px-3.5 py-3 flex items-center gap-2.5 cursor-pointer transition-transform hover:-translate-y-0.5"
                   style={{
                     background: theme.isDark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.92)',
-                    boxShadow: theme.isDark
-                      ? 'none'
-                      : '0 8px 20px -14px rgba(32, 42, 68, 0.16)',
+                    boxShadow: theme.isDark ? 'none' : '0 8px 20px -14px rgba(32, 42, 68, 0.16)',
                   }}
                 >
                   <span
                     className="w-1.5 h-9 rounded-full shrink-0"
-                    style={{ background: BAR_COLORS[idx % BAR_COLORS.length] }}
+                    style={{ background: badge.isOverdue ? '#ef4444' : BAR_COLORS[idx % BAR_COLORS.length] }}
                   />
                   <div className="flex-1 min-w-0">
-                    <p className="text-[14px] font-medium truncate leading-snug" style={{ color: theme.textPrimary }}>
+                    <p className="text-[13.5px] font-medium truncate leading-snug" style={{ color: theme.textPrimary }}>
                       {item.title}
                     </p>
-                    <p className="text-[11.5px] truncate mt-0.5 tabular-nums" style={{ color: theme.textMuted }}>
+                    <p className="text-[11px] truncate mt-0.5 tabular-nums" style={{ color: badge.isOverdue ? '#ef4444' : theme.textMuted }}>
                       {item.subtitle}
                     </p>
                   </div>
+                  {item.kind === 'task' && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleTask(item.rawId);
+                      }}
+                      title="Mark done"
+                      aria-label={`Mark ${item.title} done`}
+                      className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:opacity-85"
+                      style={{
+                        background: theme.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(16, 185, 129, 0.14)',
+                        color: theme.isDark ? '#86efac' : '#059669',
+                      }}
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <span
-                    className="px-2.5 py-1 rounded-full text-[11.5px] font-medium shrink-0 tabular-nums"
+                    className="px-2 py-1 rounded-full text-[10.5px] font-medium shrink-0 tabular-nums"
                     style={{
                       background: badge.isNow
                         ? '#ffe029'
-                        : theme.isDark
-                          ? 'rgba(255,255,255,0.12)'
-                          : 'rgba(241, 243, 248, 0.95)',
-                      color: badge.isNow ? '#18181b' : theme.textSecondary,
+                        : badge.isOverdue
+                          ? 'rgba(239, 68, 68, 0.15)'
+                          : theme.isDark
+                            ? 'rgba(255,255,255,0.12)'
+                            : 'rgba(241, 243, 248, 0.95)',
+                      color: badge.isNow ? '#18181b' : badge.isOverdue ? '#ef4444' : theme.textSecondary,
                     }}
                   >
                     {badge.label}
                   </span>
-                </button>
+                </div>
               );
             })
           )}

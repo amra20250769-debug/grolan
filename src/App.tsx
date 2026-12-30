@@ -23,7 +23,6 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Sprout,
   Sun,
   Users,
@@ -46,9 +45,11 @@ import { SkyBackdrop } from './components/SkyBackdrop';
 import { RightPanel } from './components/RightPanel';
 import { InteractiveBuddy } from './components/illustrations/InteractiveBuddy';
 import { GrolanCornerAvatar, SleepingCatPerch } from './components/illustrations/DashboardMascots';
-import { SproutBuddy } from './components/companions/SproutBuddy';
 import { QuickAddModal } from './components/QuickAddModal';
 import { PreferencesModal } from './components/PreferencesModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { TimerProvider } from './context/TimerContext';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { getSkyCssVars, resolveSkyPhase, SKY_THEMES } from './lib/skyTheme';
 import { PageId, SkyMode } from './types/planner';
 import { TodayPage } from './pages/TodayPage';
@@ -70,16 +71,16 @@ const PRIMARY_RAIL: { id: PageId; label: string; icon: typeof Home }[] = [
   { id: 'plans', label: 'Plans', icon: Mountain },
   { id: 'health', label: 'Health', icon: HeartPulse },
   { id: 'money', label: 'Money', icon: Wallet },
-  { id: 'family', label: 'Family', icon: Users },
+  { id: 'study', label: 'Study Garden', icon: Sprout },
   { id: 'library', label: 'Library', icon: BookOpen },
   { id: 'journal', label: 'Journal', icon: PenLine },
 ];
 
 const EXTRA_SPACES: { id: PageId; label: string; icon: typeof Sprout }[] = [
-  { id: 'study', label: 'Study Garden', icon: Sprout },
   { id: 'archive', label: 'Archive Shelf', icon: FolderArchive },
   { id: 'helper', label: 'Study Helper', icon: GraduationCap },
   { id: 'year', label: 'Year Dots', icon: Grid },
+  { id: 'family', label: 'Family', icon: Users },
 ];
 
 function formatDatePill(dateKey: string): string {
@@ -96,11 +97,11 @@ const SKY_CYCLE: SkyMode[] = ['day', 'golden', 'twilight', 'night', 'dawn'];
 function GrolanShell() {
   const { activePage, setActivePage, dialHour, data, toast, todayKey, updateSettings, runQuickAdd } = usePlanner();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [themeStudioOpen, setThemeStudioOpen] = useState(false);
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [appearance, setAppearance] = useState<AppearanceSettings>(() => loadAppearance());
-  const [moreOpen, setMoreOpen] = useState(false);
   const [topCommand, setTopCommand] = useState('');
 
   const skyPhase = resolveSkyPhase(dialHour, data.settings.skyMode);
@@ -143,7 +144,6 @@ function GrolanShell() {
   };
 
   const dateLabel = useMemo(() => formatDatePill(todayKey), [todayKey]);
-  const isExtraActive = EXTRA_SPACES.some((s) => s.id === activePage);
 
   return (
     <div
@@ -183,7 +183,7 @@ function GrolanShell() {
             {sidebarExpanded ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
           </button>
 
-          <div className={`flex flex-col gap-2 ${sidebarExpanded ? 'items-stretch' : 'items-center'}`}>
+          <div className={`flex flex-col gap-2 overflow-y-auto flex-1 min-h-0 pr-0.5 ${sidebarExpanded ? 'items-stretch' : 'items-center'}`}>
             {/* Corner Sunny Avatar Mark */}
             <button
               type="button"
@@ -202,23 +202,20 @@ function GrolanShell() {
               )}
             </button>
 
-            {PRIMARY_RAIL.map((item) => {
+            {[...PRIMARY_RAIL, ...EXTRA_SPACES].map((item) => {
               const Icon = item.icon;
               const active = activePage === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    setActivePage(item.id);
-                    setMoreOpen(false);
-                  }}
+                  onClick={() => setActivePage(item.id)}
                   title={item.label}
                   aria-label={item.label}
                   aria-current={active ? 'page' : undefined}
                   className={`${
                     sidebarExpanded ? 'w-full px-3.5 h-10 justify-start gap-2.5' : 'w-11 h-11 justify-center'
-                  } rounded-full flex items-center cursor-pointer transition-all hover:scale-[1.03] active:scale-95 ${
+                  } rounded-full flex items-center shrink-0 cursor-pointer transition-all hover:scale-[1.03] active:scale-95 ${
                     active ? '' : 'grolan-rail-btn'
                   }`}
                   style={
@@ -236,87 +233,6 @@ function GrolanShell() {
                 </button>
               );
             })}
-
-            {/* Extra Grolan Spaces (Study Garden, Archive, Helper, Year Dots) */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setMoreOpen((v) => !v)}
-                title="Study Garden, Archive, Helper & Year Dots"
-                aria-label="More Grolan spaces"
-                className={`${
-                  sidebarExpanded ? 'w-full px-3.5 h-10 justify-start gap-2.5' : 'w-11 h-11 justify-center'
-                } rounded-full flex items-center cursor-pointer transition-all hover:scale-[1.03] active:scale-95 ${
-                  isExtraActive ? '' : 'grolan-rail-btn'
-                }`}
-                style={
-                  isExtraActive
-                    ? {
-                        background: theme.isDark ? '#ffe029' : appearance.accentHex,
-                        color: theme.isDark ? '#16181c' : '#ffffff',
-                      }
-                    : { color: theme.textSecondary }
-                }
-              >
-                <Sparkles className="w-[17px] h-[17px] stroke-[1.75] shrink-0" />
-                {sidebarExpanded && <span className="text-[13px] font-medium truncate">Study &amp; More</span>}
-              </button>
-
-              <AnimatePresence>
-                {moreOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-[80]"
-                      onClick={() => setMoreOpen(false)}
-                      aria-hidden="true"
-                    />
-                    <motion.div
-                      initial={{ opacity: 0, x: -8, scale: 0.94 }}
-                      animate={{ opacity: 1, x: 0, scale: 1 }}
-                      exit={{ opacity: 0, x: -8, scale: 0.94 }}
-                      transition={{ duration: 0.16 }}
-                      className="absolute left-14 -top-2 z-[95] w-52 rounded-[22px] p-2.5 space-y-1 shadow-2xl border"
-                      style={{
-                        background: theme.isDark ? 'rgba(20, 26, 46, 0.97)' : 'rgba(255, 255, 255, 0.98)',
-                        borderColor: theme.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(226, 232, 240, 0.95)',
-                        backdropFilter: 'blur(24px)',
-                      }}
-                    >
-                      {EXTRA_SPACES.map((space) => {
-                        const SIcon = space.icon;
-                        const active = activePage === space.id;
-                        return (
-                          <button
-                            key={space.id}
-                            type="button"
-                            onClick={() => {
-                              setActivePage(space.id);
-                              setMoreOpen(false);
-                            }}
-                            className="w-full px-3.5 py-2.5 rounded-2xl text-[13.5px] font-medium flex items-center gap-2.5 cursor-pointer transition-all hover:scale-[1.01]"
-                            style={{
-                              background: active
-                                ? theme.isDark
-                                  ? 'rgba(255,224,41,0.22)'
-                                  : '#18181b'
-                                : 'transparent',
-                              color: active
-                                ? theme.isDark
-                                  ? '#ffe029'
-                                  : '#ffffff'
-                                : theme.textPrimary,
-                            }}
-                          >
-                            <SIcon className="w-4 h-4 shrink-0" />
-                            <span className="truncate">{space.label}</span>
-                          </button>
-                        );
-                      })}
-                    </motion.div>
-                  </>
-                )}
-              </AnimatePresence>
-            </div>
           </div>
 
           {/* Bottom Utility Icons */}
@@ -336,16 +252,16 @@ function GrolanShell() {
             </button>
             <button
               type="button"
-              onClick={() => setQuickAddOpen(true)}
-              title="Quick Search & Add (Cmd/Ctrl+K)"
-              aria-label="Quick Search and Add"
+              onClick={() => setSearchOpen(true)}
+              title="Global Search (sections, tasks, goals, notes, subjects)"
+              aria-label="Global Search"
               className={`${
                 sidebarExpanded ? 'w-full px-3.5 h-10 justify-start gap-2.5' : 'w-11 h-11 justify-center'
               } rounded-full grolan-rail-btn flex items-center cursor-pointer transition-transform hover:scale-[1.03]`}
               style={{ color: theme.textSecondary }}
             >
               <Search className="w-[18px] h-[18px] stroke-[1.75] shrink-0" />
-              {sidebarExpanded && <span className="text-[13px] font-medium truncate">Quick Find</span>}
+              {sidebarExpanded && <span className="text-[13px] font-medium truncate">Global Search</span>}
             </button>
             <button
               type="button"
@@ -371,7 +287,17 @@ function GrolanShell() {
         <div className="flex-1 min-w-0 flex flex-col gap-4 pb-20 md:pb-6">
           {/* Top Command Bar matching screenshot */}
           <header className="flex items-center justify-between gap-3 sm:gap-4">
-            <div className="flex-1 flex items-center gap-3 min-w-0">
+            <div className="flex-1 flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                title="Global Search across Grolan"
+                aria-label="Open Global Search"
+                className="w-10 h-10 rounded-full grolan-rail-btn flex items-center justify-center shrink-0 cursor-pointer transition-transform hover:scale-105"
+                style={{ color: theme.textSecondary }}
+              >
+                <Search className="w-[17px] h-[17px]" />
+              </button>
               <form
                 onSubmit={handleTopSubmit}
                 className="flex-1 max-w-[490px] flex items-center gap-2 rounded-full pl-3.5 pr-1.5 py-1.5"
@@ -511,19 +437,12 @@ function GrolanShell() {
         </div>
       </div>
 
-      {/* Compact Mobile Bottom Navigation */}
+      {/* Scrollable Mobile / Minimized Window Navigation — ALL 12 sections always accessible */}
       <nav
-        className="md:hidden fixed bottom-3 left-3 right-3 z-40 rounded-full px-2 py-1.5 flex items-center justify-around sunny-glass"
+        className="md:hidden fixed bottom-3 left-3 right-3 z-40 rounded-full px-2 py-1.5 flex items-center gap-1 overflow-x-auto sunny-glass"
         aria-label="Mobile navigation"
       >
-        {[
-          PRIMARY_RAIL[0],
-          PRIMARY_RAIL[1],
-          PRIMARY_RAIL[3],
-          PRIMARY_RAIL[6],
-          EXTRA_SPACES[0],
-          PRIMARY_RAIL[7],
-        ].map((item) => {
+        {[...PRIMARY_RAIL, ...EXTRA_SPACES].map((item) => {
           const Icon = item.icon;
           const active = activePage === item.id;
           return (
@@ -532,29 +451,42 @@ function GrolanShell() {
               type="button"
               onClick={() => setActivePage(item.id)}
               aria-label={item.label}
-              className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors"
+              title={item.label}
+              className="px-2.5 h-10 rounded-full flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
               style={
                 active
                   ? { background: theme.isDark ? '#ffe029' : '#16181c', color: theme.isDark ? '#16181c' : '#ffffff' }
                   : { color: theme.textSecondary }
               }
             >
-              <Icon className="w-[18px] h-[18px]" />
+              <Icon className="w-[17px] h-[17px] shrink-0" />
+              <span className="text-[11px] font-medium whitespace-nowrap">{item.label}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Subtle Floating Sprout Buddy Avatar (toggled from Settings) */}
-      <SproutBuddy theme={theme} />
-
-      {/* Customizable Human Avatar Companion (global reactive presence) */}
+      {/* Single Draggable Compact Human Avatar Companion */}
       <GlobalAvatarCompanion theme={theme} />
       <AvatarStudioModal theme={theme} />
 
       {/* Modals */}
       <QuickAddModal open={quickAddOpen} onClose={() => setQuickAddOpen(false)} theme={theme} />
-      <PreferencesModal open={prefsOpen} onClose={() => setPrefsOpen(false)} theme={theme} />
+      <GlobalSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        theme={theme}
+        onOpenQuickAdd={() => {
+          setSearchOpen(false);
+          setQuickAddOpen(true);
+        }}
+      />
+      <PreferencesModal
+        open={prefsOpen}
+        onClose={() => setPrefsOpen(false)}
+        theme={theme}
+        onOpenThemeStudio={() => setThemeStudioOpen(true)}
+      />
       <ThemeStudioModal
         open={themeStudioOpen}
         onClose={() => setThemeStudioOpen(false)}
@@ -562,6 +494,9 @@ function GrolanShell() {
         onChange={setAppearance}
         theme={theme}
       />
+
+      {/* Offline Indicator */}
+      <OfflineIndicator />
 
       {/* Toast */}
       <AnimatePresence>
@@ -587,9 +522,11 @@ export default function App() {
     <ErrorBoundary>
       <MotionConfig reducedMotion="user">
         <PlannerProvider>
-          <AvatarProvider>
-            <GrolanShell />
-          </AvatarProvider>
+          <TimerProvider>
+            <AvatarProvider>
+              <GrolanShell />
+            </AvatarProvider>
+          </TimerProvider>
         </PlannerProvider>
       </MotionConfig>
     </ErrorBoundary>

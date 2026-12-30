@@ -8,9 +8,11 @@ import {
   Edit3,
   Flame,
   Flag,
+  ImagePlus,
   LayoutGrid,
   MapPin,
   Minus,
+  Palette,
   Plane,
   Plus,
   Sparkles,
@@ -42,6 +44,14 @@ interface VisionCard {
   tag: string;
   target: string;
   mood: 'blue' | 'pink' | 'green' | 'orange' | 'purple';
+  boardId?: string;
+  imageDataUrl?: string;
+  customBg?: string;
+}
+
+interface VisionBoard {
+  id: string;
+  name: string;
 }
 
 interface TripDream {
@@ -63,7 +73,10 @@ const TABS: { id: GoalsTab; label: string; icon: typeof LayoutGrid }[] = [
 
 const MILESTONE_CHECK_KEY = 'grolan-plan-milestones-v1';
 const VISION_CARDS_KEY = 'grolan-vision-board-v1';
+const VISION_BOARDS_KEY = 'grolan-vision-boards-v1';
 const TRIPS_KEY = 'grolan-trips-dreams-v1';
+
+const DEFAULT_VISION_BOARDS: VisionBoard[] = [{ id: 'main', name: 'Main Board' }];
 
 const MOOD_STYLES: Record<string, string> = {
   blue: 'clay-matte-blue',
@@ -74,59 +87,9 @@ const MOOD_STYLES: Record<string, string> = {
   teal: 'clay-matte-teal',
 };
 
-const DEFAULT_VISION: VisionCard[] = [
-  {
-    id: 'v-1',
-    title: 'Morning Calm Routine',
-    note: 'Sunlight on my face, warm tea, and 20 quiet pages before opening any screen.',
-    tag: 'Lifestyle',
-    target: 'Spring',
-    mood: 'blue',
-  },
-  {
-    id: 'v-2',
-    title: 'Creative Portfolio Launch',
-    note: 'Ship a tactile, story-driven corner of the internet I am proud to share.',
-    tag: 'Career',
-    target: 'Q2',
-    mood: 'purple',
-  },
-  {
-    id: 'v-3',
-    title: 'Run a Coastal 10K',
-    note: 'Build steady endurance by running three breezy mornings a week.',
-    tag: 'Health',
-    target: 'Autumn',
-    mood: 'green',
-  },
-  {
-    id: 'v-4',
-    title: 'Golden Kyoto Week',
-    note: 'Walk lantern-lit alleys, sketch temples, and sip matcha by the river.',
-    tag: 'Travel',
-    target: 'Next Year',
-    mood: 'pink',
-  },
-];
+const DEFAULT_VISION: VisionCard[] = [];
 
-const DEFAULT_TRIPS: TripDream[] = [
-  {
-    id: 'tr-1',
-    destination: 'Kyoto & Nara, Japan',
-    date: addDays(new Date().toISOString().slice(0, 10), 86),
-    budget: 2400,
-    note: 'Bamboo grove sunrise, cedar ryokan, pottery shops',
-    mood: 'pink',
-  },
-  {
-    id: 'tr-2',
-    destination: 'Amalfi Coast Escape',
-    date: addDays(new Date().toISOString().slice(0, 10), 142),
-    budget: 1900,
-    note: 'Lemon groves, cliffside swims, slow evening ferries',
-    mood: 'teal',
-  },
-];
+const DEFAULT_TRIPS: TripDream[] = [];
 
 /** Circular dotted orbital progress ring (zero plain progress bars!) */
 function DottedOrbitalRing({
@@ -256,6 +219,22 @@ export function PlansPage({ theme }: PlansPageProps) {
     return DEFAULT_VISION;
   });
 
+  const [visionBoards, setVisionBoards] = useState<VisionBoard[]>(() => {
+    try {
+      const raw = localStorage.getItem(VISION_BOARDS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_VISION_BOARDS;
+  });
+  const [activeBoardId, setActiveBoardId] = useState<string>('main');
+  const [newBoardName, setNewBoardName] = useState('');
+  const [addingBoard, setAddingBoard] = useState(false);
+
   const [trips, setTrips] = useState<TripDream[]>(() => {
     try {
       const raw = localStorage.getItem(TRIPS_KEY);
@@ -284,6 +263,14 @@ export function PlansPage({ theme }: PlansPageProps) {
 
   useEffect(() => {
     try {
+      localStorage.setItem(VISION_BOARDS_KEY, JSON.stringify(visionBoards));
+    } catch {
+      // ignore
+    }
+  }, [visionBoards]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(TRIPS_KEY, JSON.stringify(trips));
     } catch {
       // ignore
@@ -306,6 +293,9 @@ export function PlansPage({ theme }: PlansPageProps) {
   const [vTag, setVTag] = useState('Dream');
   const [vTarget, setVTarget] = useState('This year');
   const [vMood, setVMood] = useState<VisionCard['mood']>('pink');
+  const [vImage, setVImage] = useState('');
+  const [vCustomBg, setVCustomBg] = useState('');
+  const [vBoardId, setVBoardId] = useState('main');
 
   // Trip modal state
   const [tripModal, setTripModal] = useState(false);
@@ -428,9 +418,79 @@ export function PlansPage({ theme }: PlansPageProps) {
     showToast('Added milestone');
   };
 
+  const compressVisionImage = (file: File | null, onDone: (dataUrl: string) => void) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Please select an image file');
+      return;
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      showToast('Image must be under 6MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 680;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        onDone(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleVisionPaste = (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgItem = items.find((it) => it.type.startsWith('image/'));
+    if (!imgItem) return;
+    const file = imgItem.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    compressVisionImage(file, (url) => {
+      setVImage(url);
+      if (!visionModal) {
+        setVBoardId(activeBoardId);
+        setVisionModal(true);
+      }
+      showToast('Pasted image into vision card');
+    });
+  };
+
+  const handleCreateBoard = (e: FormEvent) => {
+    e.preventDefault();
+    const name = newBoardName.trim();
+    if (!name) return;
+    const id = `vb-${Date.now()}`;
+    setVisionBoards((prev) => [...prev, { id, name }]);
+    setActiveBoardId(id);
+    setVBoardId(id);
+    setNewBoardName('');
+    setAddingBoard(false);
+    playChime('clay', data.settings.soundEnabled);
+    showToast(`Created board "${name}"`);
+  };
+
+  const handleDeleteBoard = (id: string) => {
+    if (visionBoards.length <= 1) return;
+    const remaining = visionBoards.filter((b) => b.id !== id);
+    setVisionBoards(remaining);
+    setVisionCards((prev) => prev.filter((c) => (c.boardId || 'main') !== id));
+    if (activeBoardId === id) setActiveBoardId(remaining[0].id);
+    showToast('Removed vision board');
+  };
+
   const handleSaveVision = (e: FormEvent) => {
     e.preventDefault();
     if (!vTitle.trim()) return;
+    const targetBoard = visionBoards.some((b) => b.id === vBoardId) ? vBoardId : activeBoardId;
     setVisionCards((prev) => [
       {
         id: `v-${Date.now()}`,
@@ -439,11 +499,17 @@ export function PlansPage({ theme }: PlansPageProps) {
         tag: vTag.trim() || 'Dream',
         target: vTarget.trim() || 'This year',
         mood: vMood,
+        boardId: targetBoard,
+        imageDataUrl: vImage || undefined,
+        customBg: vCustomBg || undefined,
       },
       ...prev,
     ]);
+    setActiveBoardId(targetBoard);
     setVTitle('');
     setVNote('');
+    setVImage('');
+    setVCustomBg('');
     setVisionModal(false);
     playChime('complete', data.settings.soundEnabled);
     showToast('Pinned to Vision Board');
@@ -638,7 +704,10 @@ export function PlansPage({ theme }: PlansPageProps) {
         {activeTab === 'vision' && (
           <button
             type="button"
-            onClick={() => setVisionModal(true)}
+            onClick={() => {
+              setVBoardId(activeBoardId);
+              setVisionModal(true);
+            }}
             className="px-4 py-2 rounded-full text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer text-white clay-pill"
             style={{ background: '#7c3aed' }}
           >
@@ -940,36 +1009,152 @@ export function PlansPage({ theme }: PlansPageProps) {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.22 }}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+            onPaste={handleVisionPaste}
+            className="space-y-4"
           >
-            {visionCards.map((card) => (
-              <div
-                key={card.id}
-                className={`clay-tile ${MOOD_STYLES[card.mood] || 'clay-matte-purple'} p-5 text-white min-h-[210px] flex flex-col justify-between gap-4`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-white/22 backdrop-blur-sm">
-                    {card.tag}
-                  </span>
+            {/* Multiple Named Boards Selector */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {visionBoards.map((board) => {
+                  const active = board.id === activeBoardId;
+                  const count = visionCards.filter((c) => (c.boardId || 'main') === board.id).length;
+                  return (
+                    <div key={board.id} className="flex items-center">
+                      <button
+                        type="button"
+                        onClick={() => setActiveBoardId(board.id)}
+                        className="px-3.5 py-1.5 rounded-full text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer clay-pill transition-all"
+                        style={{
+                          background: active ? '#7c3aed' : theme.subtleBg,
+                          color: active ? '#ffffff' : theme.textSecondary,
+                        }}
+                      >
+                        <span>{board.name}</span>
+                        <span className={`text-[10.5px] ${active ? 'opacity-85' : 'opacity-60'}`}>{count}</span>
+                      </button>
+                      {visionBoards.length > 1 && board.id !== 'main' && active && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBoard(board.id)}
+                          aria-label={`Delete board ${board.name}`}
+                          className="ml-1 p-1 rounded-full cursor-pointer opacity-70 hover:opacity-100"
+                          style={{ color: theme.textMuted }}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                {addingBoard ? (
+                  <form onSubmit={handleCreateBoard} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newBoardName}
+                      onChange={(e) => setNewBoardName(e.target.value)}
+                      placeholder="Board name..."
+                      className="sunny-input rounded-full px-3 py-1 text-[12px] w-32 outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1 rounded-full text-[11.5px] font-semibold text-white cursor-pointer"
+                      style={{ background: '#7c3aed' }}
+                    >
+                      Add
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingBoard(false);
+                        setNewBoardName('');
+                      }}
+                      className="p-1 cursor-pointer"
+                      style={{ color: theme.textMuted }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => setVisionCards((prev) => prev.filter((c) => c.id !== card.id))}
-                    className="p-1.5 rounded-full bg-white/15 hover:bg-white/28 cursor-pointer"
-                    aria-label="Remove vision card"
+                    onClick={() => setAddingBoard(true)}
+                    className="px-3 py-1.5 rounded-full text-[12px] font-medium flex items-center gap-1 cursor-pointer border border-dashed"
+                    style={{ borderColor: theme.subtleBorder, color: theme.textSecondary }}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Plus className="w-3 h-3" /> New board
                   </button>
-                </div>
-                <div className="space-y-1.5">
-                  <h3 className="text-[20px] font-semibold leading-tight">{card.title}</h3>
-                  <p className="text-[12.5px] leading-relaxed opacity-92">{card.note}</p>
-                </div>
-                <div className="flex items-center justify-between text-[11px] opacity-85 pt-2 border-t border-white/20">
-                  <span>Target: {card.target}</span>
-                  <Sparkles className="w-3.5 h-3.5" />
-                </div>
+                )}
               </div>
-            ))}
+              <span className="text-[11px]" style={{ color: theme.textMuted }}>
+                Tip: Paste any image (Ctrl+V) directly onto this board
+              </span>
+            </div>
+
+            {(() => {
+              const boardCards = visionCards.filter((c) => (c.boardId || 'main') === activeBoardId);
+              if (boardCards.length === 0) {
+                return (
+                  <div className="grolan-card p-8 text-center space-y-3">
+                    <p className="text-[14px] font-medium" style={{ color: theme.textPrimary }}>
+                      This vision board is empty
+                    </p>
+                    <p className="text-[12.5px]" style={{ color: theme.textMuted }}>
+                      Pin a dream card, upload a photo, or press Ctrl+V to paste inspiration right here.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVBoardId(activeBoardId);
+                        setVisionModal(true);
+                      }}
+                      className="px-4 py-2 rounded-full text-[12.5px] font-semibold text-white cursor-pointer clay-pill inline-flex items-center gap-1.5"
+                      style={{ background: '#7c3aed' }}
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Pin first vision
+                    </button>
+                  </div>
+                );
+              }
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {boardCards.map((card) => (
+                    <div
+                      key={card.id}
+                      className={`clay-tile ${card.customBg ? '' : MOOD_STYLES[card.mood] || 'clay-matte-purple'} p-4 text-white min-h-[210px] flex flex-col justify-between gap-3 overflow-hidden`}
+                      style={card.customBg ? { background: card.customBg } : undefined}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-white/22 backdrop-blur-sm truncate">
+                          {card.tag}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setVisionCards((prev) => prev.filter((c) => c.id !== card.id))}
+                          className="p-1.5 rounded-full bg-white/15 hover:bg-white/28 cursor-pointer shrink-0"
+                          aria-label="Remove vision card"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      {card.imageDataUrl && (
+                        <div className="rounded-2xl overflow-hidden bg-black/15 max-h-36">
+                          <img src={card.imageDataUrl} alt={card.title} className="w-full h-36 object-cover" />
+                        </div>
+                      )}
+                      <div className="space-y-1.5">
+                        <h3 className="text-[19px] font-semibold leading-tight">{card.title}</h3>
+                        <p className="text-[12.5px] leading-relaxed opacity-92">{card.note}</p>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] opacity-85 pt-2 border-t border-white/20">
+                        <span>Target: {card.target}</span>
+                        <Sparkles className="w-3.5 h-3.5" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </motion.div>
         )}
 
@@ -1177,8 +1362,11 @@ export function PlansPage({ theme }: PlansPageProps) {
 
       {/* Vision Modal */}
       {visionModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="grolan-card p-6 max-w-md w-full space-y-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
+          onPaste={handleVisionPaste}
+        >
+          <div className="grolan-card p-6 max-w-md w-full space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-[20px] font-semibold" style={{ color: theme.textPrimary }}>
                 Pin to Vision Board
@@ -1203,6 +1391,40 @@ export function PlansPage({ theme }: PlansPageProps) {
                 placeholder="Describe the feeling or snapshot..."
                 className="sunny-input w-full rounded-2xl px-4 py-2.5 text-sm resize-none outline-none"
               />
+
+              {/* Image Upload or Clipboard Paste */}
+              <div
+                className="rounded-2xl border border-dashed p-3 flex flex-wrap items-center justify-between gap-2"
+                style={{ borderColor: theme.subtleBorder }}
+              >
+                <div className="text-[11.5px]" style={{ color: theme.textMuted }}>
+                  Upload a photo or press <span className="font-semibold">Ctrl+V</span> to paste
+                </div>
+                <label className="px-3 py-1.5 rounded-full text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer bg-violet-500/15 text-violet-700 dark:text-violet-300 shrink-0">
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  Upload image
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => compressVisionImage(e.target.files?.[0] || null, setVImage)}
+                  />
+                </label>
+              </div>
+              {vImage && (
+                <div className="relative rounded-2xl overflow-hidden border max-h-40" style={{ borderColor: theme.subtleBorder }}>
+                  <img src={vImage} alt="Vision preview" className="w-full max-h-40 object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => setVImage('')}
+                    aria-label="Remove vision image"
+                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <input
                   type="text"
@@ -1219,18 +1441,56 @@ export function PlansPage({ theme }: PlansPageProps) {
                   className="sunny-input rounded-2xl px-3.5 py-2 text-sm outline-none"
                 />
               </div>
-              <div className="flex items-center gap-2">
+
+              {visionBoards.length > 1 && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11.5px] shrink-0" style={{ color: theme.textMuted }}>Board</span>
+                  <select
+                    value={vBoardId}
+                    onChange={(e) => setVBoardId(e.target.value)}
+                    className="sunny-input flex-1 rounded-2xl px-3 py-1.5 text-[12.5px] outline-none"
+                  >
+                    {visionBoards.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Mood Swatches + Custom Color Picker */}
+              <div className="flex flex-wrap items-center gap-2">
                 {(['blue', 'green', 'orange', 'pink', 'purple'] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
-                    onClick={() => setVMood(m)}
+                    onClick={() => {
+                      setVMood(m);
+                      setVCustomBg('');
+                    }}
                     className={`w-8 h-8 rounded-full ${MOOD_STYLES[m]} cursor-pointer transition-transform ${
-                      vMood === m ? 'ring-2 ring-offset-2 ring-zinc-900 scale-110' : 'opacity-75'
+                      !vCustomBg && vMood === m ? 'ring-2 ring-offset-2 ring-zinc-900 scale-110' : 'opacity-75'
                     }`}
                     aria-label={`${m} mood`}
                   />
                 ))}
+                <label
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] cursor-pointer border ${
+                    vCustomBg ? 'ring-2 ring-zinc-900' : ''
+                  }`}
+                  style={{ borderColor: theme.subtleBorder, color: theme.textSecondary }}
+                  title="Pick any custom card color"
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>Custom</span>
+                  <input
+                    type="color"
+                    value={vCustomBg || '#7c3aed'}
+                    onChange={(e) => setVCustomBg(e.target.value)}
+                    className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
+                  />
+                </label>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -1244,7 +1504,7 @@ export function PlansPage({ theme }: PlansPageProps) {
                 <button
                   type="submit"
                   className="px-5 py-2 rounded-full text-sm font-semibold text-white cursor-pointer clay-pill"
-                  style={{ background: '#7c3aed' }}
+                  style={{ background: vCustomBg || '#7c3aed' }}
                 >
                   Pin dream
                 </button>

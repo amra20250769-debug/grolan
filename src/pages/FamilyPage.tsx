@@ -6,11 +6,9 @@ import {
   Check,
   Home,
   Plus,
-  ShoppingBag,
   Sparkles,
   Trash2,
   Users,
-  UtensilsCrossed,
 } from 'lucide-react';
 import { DotMatrix } from '../components/ui/DotMatrix';
 import { useAvatar } from '../context/AvatarContext';
@@ -23,12 +21,7 @@ interface FamilyPageProps {
   theme: SkyThemeConfig;
 }
 
-type FamilyTab = 'overview' | 'chores' | 'groceries' | 'meals' | 'events';
-
-interface MealEntry {
-  day: string;
-  meal: string;
-}
+type FamilyTab = 'overview' | 'chores' | 'events';
 
 interface BirthdayEntry {
   id: string;
@@ -37,24 +30,9 @@ interface BirthdayEntry {
 }
 
 const MEMBER_COLORS = ['#3b82b6', '#cf6f4d', '#4d9c75', '#8c69ab', '#c28b2c'];
-const DAYS_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const MEALS_KEY = 'grolan_family_meals_v1';
 const BIRTHDAYS_KEY = 'grolan_family_birthdays_v1';
 
-const DEFAULT_MEALS: MealEntry[] = [
-  { day: 'Mon', meal: 'Lemon herb pasta & salad' },
-  { day: 'Tue', meal: 'Veggie taco bowls' },
-  { day: 'Wed', meal: 'Miso ramen & soft eggs' },
-  { day: 'Thu', meal: 'Sheet-pan roasted salmon' },
-  { day: 'Fri', meal: 'Homemade pizza night' },
-  { day: 'Sat', meal: 'Brunch pancakes & berries' },
-  { day: 'Sun', meal: 'Slow-cooked cozy soup' },
-];
-
-const DEFAULT_BIRTHDAYS: BirthdayEntry[] = [
-  { id: 'b1', name: 'Ana', date: 'Dec 29' },
-  { id: 'b2', name: 'Mom', date: 'Feb 14' },
-];
+const DEFAULT_BIRTHDAYS: BirthdayEntry[] = [];
 
 export function FamilyPage({ theme }: FamilyPageProps) {
   const {
@@ -65,7 +43,6 @@ export function FamilyPage({ theme }: FamilyPageProps) {
     addFamilyTask,
     toggleFamilyTask,
     deleteFamilyTask,
-    clearCompletedShopping,
     showToast,
   } = usePlanner();
   const { triggerReaction } = useAvatar();
@@ -75,19 +52,9 @@ export function FamilyPage({ theme }: FamilyPageProps) {
   const [memberRole, setMemberRole] = useState('Member');
   const [choreTitle, setChoreTitle] = useState('');
   const [choreAssignee, setChoreAssignee] = useState(data.familyMembers[0]?.id || '');
-  const [shopTitle, setShopTitle] = useState('');
   const [wheelAngle, setWheelAngle] = useState(0);
   const [spinning, setSpinning] = useState(false);
   const [winnerName, setWinnerName] = useState<string | null>(null);
-
-  const [meals, setMeals] = useState<MealEntry[]>(() => {
-    try {
-      const saved = localStorage.getItem(MEALS_KEY);
-      return saved ? JSON.parse(saved) : DEFAULT_MEALS;
-    } catch {
-      return DEFAULT_MEALS;
-    }
-  });
 
   const [birthdays, setBirthdays] = useState<BirthdayEntry[]>(() => {
     try {
@@ -102,16 +69,12 @@ export function FamilyPage({ theme }: FamilyPageProps) {
   const [bdayDate, setBdayDate] = useState('');
 
   useEffect(() => {
-    try { localStorage.setItem(MEALS_KEY, JSON.stringify(meals)); } catch { /* ignore */ }
-  }, [meals]);
-
-  useEffect(() => {
     try { localStorage.setItem(BIRTHDAYS_KEY, JSON.stringify(birthdays)); } catch { /* ignore */ }
   }, [birthdays]);
 
   const chores = data.familyTasks.filter((f) => f.kind === 'chore');
   const choresDone = chores.filter((c) => c.completed).length;
-  const shopping = data.familyTasks.filter((f) => f.kind === 'shopping');
+  const openChores = chores.filter((c) => !c.completed).length;
   const familyEvents = data.events.filter((e) => e.category === 'family');
 
   const getMemberName = (id: string) => data.familyMembers.find((m) => m.id === id)?.name || 'Unassigned';
@@ -141,19 +104,6 @@ export function FamilyPage({ theme }: FamilyPageProps) {
     });
     setChoreTitle('');
     triggerReaction('cheer', 'Chore added to the board!');
-  };
-
-  const handleAddShop = (e: FormEvent) => {
-    e.preventDefault();
-    if (!shopTitle.trim()) return;
-    addFamilyTask({
-      title: shopTitle.trim(),
-      kind: 'shopping',
-      assigneeId: '',
-      completed: false,
-      dueDate: todayKey,
-    });
-    setShopTitle('');
   };
 
   const handleSpinWheel = () => {
@@ -190,8 +140,6 @@ export function FamilyPage({ theme }: FamilyPageProps) {
   const tabs: { id: FamilyTab; label: string; icon: typeof Home }[] = [
     { id: 'overview', label: 'Overview', icon: Home },
     { id: 'chores', label: 'Chores', icon: Check },
-    { id: 'groceries', label: 'Groceries', icon: ShoppingBag },
-    { id: 'meals', label: 'Meal Plan', icon: UtensilsCrossed },
     { id: 'events', label: 'Events & Birthdays', icon: Cake },
   ];
 
@@ -204,7 +152,7 @@ export function FamilyPage({ theme }: FamilyPageProps) {
             Family &amp; Home
           </h1>
           <p className="text-[14px] mt-1.5" style={{ color: theme.textMuted }}>
-            Shared chores, groceries, weekly dinners, and favorite dates together.
+            Shared chores, household crew, events, and favorite dates together.
           </p>
         </div>
 
@@ -251,9 +199,9 @@ export function FamilyPage({ theme }: FamilyPageProps) {
         </div>
         <div className="clay-tile clay-matte-orange p-4 text-white min-h-[132px] flex flex-col justify-between">
           <span className="text-[13px] font-medium opacity-90 flex items-center gap-1.5">
-            <ShoppingBag className="w-4 h-4" /> Groceries
+            <CalendarDays className="w-4 h-4" /> Open Chores
           </span>
-          <DotMatrix value={shopping.filter((s) => !s.completed).length} dotSize={3.8} gap={1.9} color="#ffffff" />
+          <DotMatrix value={openChores} dotSize={3.8} gap={1.9} color="#ffffff" />
         </div>
         <div className="clay-tile clay-matte-purple p-4 text-white min-h-[132px] flex flex-col justify-between">
           <span className="text-[13px] font-medium opacity-90 flex items-center gap-1.5">
@@ -465,96 +413,6 @@ export function FamilyPage({ theme }: FamilyPageProps) {
                 </button>
               </div>
             ))}
-          </div>
-        </section>
-      )}
-
-      {/* TAB: GROCERIES */}
-      {tab === 'groceries' && (
-        <section className="grolan-card p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-[19px] font-medium" style={{ color: theme.textPrimary }}>Shared Grocery List</h2>
-            <button
-              type="button"
-              onClick={clearCompletedShopping}
-              className="px-3.5 py-1.5 rounded-full text-xs font-medium cursor-pointer"
-              style={{ background: theme.subtleBg, color: theme.textSecondary }}
-            >
-              Clear checked
-            </button>
-          </div>
-          <form onSubmit={handleAddShop} className="flex gap-2">
-            <input
-              type="text"
-              value={shopTitle}
-              onChange={(e) => setShopTitle(e.target.value)}
-              placeholder="Add item (e.g. Oat milk, avocados)..."
-              className="sunny-input flex-1 rounded-full px-4 py-2.5 text-sm"
-            />
-            <button type="submit" className="px-5 py-2.5 rounded-full text-sm font-medium bg-[#18181b] text-white cursor-pointer">
-              Add
-            </button>
-          </form>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {shopping.map((item) => (
-              <div key={item.id} className="rounded-2xl p-3 flex items-center gap-2.5" style={{ background: theme.subtleBg }}>
-                <button
-                  type="button"
-                  onClick={() => toggleFamilyTask(item.id)}
-                  className="w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 cursor-pointer"
-                  style={{
-                    borderColor: item.completed ? '#16a34a' : theme.subtleBorder,
-                    background: item.completed ? '#16a34a' : 'transparent',
-                    color: '#ffffff',
-                  }}
-                >
-                  {item.completed && <Check className="w-3 h-3 stroke-[3]" />}
-                </button>
-                <span className={`flex-1 text-sm truncate ${item.completed ? 'line-through opacity-50' : ''}`} style={{ color: theme.textPrimary }}>
-                  {item.title}
-                </span>
-                <button type="button" onClick={() => deleteFamilyTask(item.id)} className="text-rose-500 p-1 cursor-pointer">
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* TAB: MEAL PLAN */}
-      {tab === 'meals' && (
-        <section className="grolan-card p-6 space-y-4">
-          <h2 className="text-[19px] font-medium flex items-center gap-2" style={{ color: theme.textPrimary }}>
-            <UtensilsCrossed className="w-5 h-5 text-orange-500" />
-            Weekly Dinner &amp; Meal Plan
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {DAYS_ORDER.map((day) => {
-              const entry = meals.find((m) => m.day === day) || { day, meal: '' };
-              return (
-                <div key={day} className="rounded-2xl p-4 space-y-2" style={{ background: theme.subtleBg }}>
-                  <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">
-                    {day}
-                  </span>
-                  <input
-                    type="text"
-                    value={entry.meal}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setMeals((prev) =>
-                        prev.some((m) => m.day === day)
-                          ? prev.map((m) => (m.day === day ? { ...m, meal: val } : m))
-                          : [...prev, { day, meal: val }]
-                      );
-                    }}
-                    placeholder="Plan meal..."
-                    className="w-full bg-transparent text-[13.5px] font-medium focus:outline-none"
-                    style={{ color: theme.textPrimary }}
-                  />
-                </div>
-              );
-            })}
           </div>
         </section>
       )}

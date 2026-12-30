@@ -1,5 +1,6 @@
 import { EventCategory, MoodType, PageId, PlannerData } from '../types/planner';
 import { playChime } from './sound';
+import { loadUserPrefs } from './preferences';
 
 export interface BuddyAction {
   type: string;
@@ -271,8 +272,60 @@ export async function askBuddyApi(payload: {
   tutorName?: string;
   tutorTone?: string;
 }): Promise<BuddyApiResult> {
+  const prefs = loadUserPrefs();
+  const buildLocalReply = (): BuddyApiResult => {
+    const q = payload.message.toLowerCase();
+    const openA = Array.isArray(payload.context.openAssignments) ? payload.context.openAssignments as string[] : [];
+    const openT = Array.isArray(payload.context.openTasks) ? payload.context.openTasks as string[] : [];
+    if (q.includes('water')) {
+      const m = q.match(/(\d+)/);
+      const count = m ? Math.min(12, Math.max(1, parseInt(m[1], 10))) : 1;
+      return {
+        reply: `Logged offline! Adding ${count} glass${count === 1 ? '' : 'es'} of water for you.`,
+        actions: [{ type: 'addWater', args: { glasses: count } }],
+      };
+    }
+    if (q.includes('study first') || q.includes('priority') || q.includes('deadline')) {
+      if (openA.length > 0) {
+        return {
+          reply: `Based on your local assignments, start with: ${openA[0]}. Break it into a 25-minute focus session in Study Garden!`,
+          actions: [],
+        };
+      }
+      if (openT.length > 0) {
+        return {
+          reply: `You have no urgent assignments logged. Start with your next task: "${openT[0]}".`,
+          actions: [],
+        };
+      }
+      return {
+        reply: 'Your list is clear right now! Add an assignment or open Study Garden for a focused session.',
+        actions: [],
+      };
+    }
+    if (q.includes('quiz')) {
+      return {
+        reply: 'Offline Quiz Tip: Use the local Flashcard & Quiz Studio in Study Helper — pick any subject or assignment to test yourself and earn XP even without internet.',
+        actions: [],
+      };
+    }
+    if (q.includes('weekly') || q.includes('review')) {
+      return {
+        reply: `Local Snapshot: Water is ${payload.context.water || '0'}, study today is ${payload.context.studyHoursToday || 0}h, and you have ${openT.length} open task(s) and ${openA.length} open assignment(s).`,
+        actions: [],
+      };
+    }
+    return {
+      reply: `I'm running in offline local helper mode right now. Your timers, logging, flashcards, quizzes, and planner all work normally! Try asking "What should I study first?", "Weekly review", or "Add 2 cups water".`,
+      actions: [],
+    };
+  };
+
+  if (prefs.offlineModeOnly || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return buildLocalReply();
+  }
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 25000);
+  const timer = window.setTimeout(() => controller.abort(), 18000);
   try {
     const res = await fetch('/api/buddy', {
       method: 'POST',
@@ -282,17 +335,14 @@ export async function askBuddyApi(payload: {
     });
     const data = (await res.json().catch(() => ({}))) as Partial<BuddyApiResult>;
     if (!res.ok) {
-      throw new Error(data.error || `Request failed (${res.status})`);
+      return buildLocalReply();
     }
     return {
       reply: String(data.reply || ''),
       actions: Array.isArray(data.actions) ? data.actions : [],
     };
-  } catch (err: unknown) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('Buddy took too long to reply. Please try sending again.');
-    }
-    throw err;
+  } catch {
+    return buildLocalReply();
   } finally {
     window.clearTimeout(timer);
   }

@@ -1,15 +1,21 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   BookOpen,
   Check,
   Droplet,
   Footprints,
+  Maximize2,
+  Minimize2,
   Moon,
   Plane,
   Pause,
   Play,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
+  Trash2,
   Wallet,
 } from 'lucide-react';
 import { DailyDial } from '../components/DailyDial';
@@ -23,11 +29,31 @@ import {
 import { AutumnTimerTree } from '../components/illustrations/AutumnTimerTree';
 import { DotMatrix } from '../components/ui/DotMatrix';
 import { usePlanner } from '../context/PlannerContext';
-import { addDays, getWeekDates } from '../lib/dates';
+import { useGlobalTimer } from '../context/TimerContext';
+import { addDays, formatClockPreference, getNowPartsInTz, getWeekDates } from '../lib/dates';
 import { SkyThemeConfig } from '../lib/skyTheme';
 import { ASSETS } from '../lib/assets';
 import { playChime } from '../lib/sound';
+import { loadStudyProgress } from '../lib/studyProgress';
 import { MoodType } from '../types/planner';
+
+type ExtraWidgetId = 'events' | 'goals' | 'study' | 'money' | 'deadlines' | 'journal_prompt' | 'weekly_summary';
+interface DashboardWidgetConfig {
+  id: ExtraWidgetId;
+  span: 'half' | 'full';
+}
+
+const WIDGET_META: Record<ExtraWidgetId, { title: string; desc: string }> = {
+  events: { title: 'Upcoming Events', desc: 'Next scheduled calendar events' },
+  goals: { title: 'Active Goals', desc: 'Progress across your plans' },
+  study: { title: 'Study Progress', desc: 'Hours, streak, XP & Rest Passes' },
+  money: { title: 'Financial Snapshot', desc: 'Income, expenses & budget left' },
+  deadlines: { title: 'Assignments & Deadlines', desc: 'Open quests from Study Helper' },
+  journal_prompt: { title: 'Journal Reminder', desc: 'Quick jump to today’s reflection' },
+  weekly_summary: { title: 'Offline Weekly Review', desc: 'Real stats compiled on device' },
+};
+
+const DASH_WIDGETS_KEY = 'grolan-dashboard-widgets-v1';
 
 interface TodayPageProps {
   theme: SkyThemeConfig;
@@ -81,60 +107,67 @@ export function TodayPage({ theme }: TodayPageProps) {
     toggleHabitDate,
     getHealthLog,
     updateHealthLog,
+    setYearMood,
     incrementWater,
     updateBook,
     setActivePage,
     showToast,
   } = usePlanner();
+  const { timer, startTimer, pauseTimer, resumeTimer, resetTimer, setDuration, onCompleteSubscribe } = useGlobalTimer();
 
   const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [widgetEditorOpen, setWidgetEditorOpen] = useState(false);
+  const [extraWidgets, setExtraWidgets] = useState<DashboardWidgetConfig[]>(() => {
+    try {
+      const raw = localStorage.getItem(DASH_WIDGETS_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DASH_WIDGETS_KEY, JSON.stringify(extraWidgets));
+    } catch {
+      // ignore
+    }
+  }, [extraWidgets]);
+
   const [focusDoneCount, setFocusDoneCount] = useState<number>(() => {
     try {
       const saved = localStorage.getItem(`grolan-focus-count-${todayKey}`);
-      return saved ? Number(saved) : 3;
+      return saved ? Number(saved) : 0;
     } catch {
-      return 3;
+      return 0;
     }
   });
-  const [timerDurationSec, setTimerDurationSec] = useState(25 * 60);
-  const [timerSeconds, setTimerSeconds] = useState(25 * 60);
-  const [timerRunning, setTimerRunning] = useState(false);
   const [customTimerOpen, setCustomTimerOpen] = useState(false);
-  const [customHours, setCustomHours] = useState('2');
+  const [customHours, setCustomHours] = useState('1');
   const [customMins, setCustomMins] = useState('0');
 
+  const timerDurationSec = timer.durationSec;
+  const timerSeconds = timer.remainingSec;
+  const timerRunning = timer.running;
+
   const applyTimerDuration = (sec: number) => {
-    const safe = Math.max(60, Math.min(12 * 3600, Math.round(sec)));
-    setTimerRunning(false);
-    setTimerDurationSec(safe);
-    setTimerSeconds(safe);
+    setDuration(sec, 'Focus session', 'General', 'dashboard');
   };
 
-  // Real Focus countdown
   useEffect(() => {
-    if (!timerRunning) return;
-    const id = window.setInterval(() => {
-      setTimerSeconds((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false);
-          playChime('complete', data.settings.soundEnabled);
-          setFocusDoneCount((c) => {
-            const next = c + 1;
-            try {
-              localStorage.setItem(`grolan-focus-count-${todayKey}`, String(next));
-            } catch {
-              // ignore
-            }
-            return next;
-          });
-          showToast('Focus session complete! Nice work.');
-          return timerDurationSec;
+    return onCompleteSubscribe(() => {
+      setFocusDoneCount((c) => {
+        const next = c + 1;
+        try {
+          localStorage.setItem(`grolan-focus-count-${todayKey}`, String(next));
+        } catch {
+          // ignore
         }
-        return prev - 1;
+        return next;
       });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [timerRunning, timerDurationSec, todayKey, showToast, data.settings.soundEnabled]);
+    });
+  }, [onCompleteSubscribe, todayKey]);
 
   const todayTasks = useMemo(
     () =>
@@ -156,7 +189,7 @@ export function TodayPage({ theme }: TodayPageProps) {
   const waterGoal = Math.max(1, data.settings.waterGoal || 8);
   const waterPct = Math.min(100, Math.round((healthToday.waterGlasses / waterGoal) * 100));
 
-  const stepsCount = Math.min(18000, Math.round((healthToday.movementMinutes || 36) * 118));
+  const stepsCount = Math.min(18000, Math.round((healthToday.movementMinutes || 0) * 118));
   const stepsPct = Math.min(100, Math.round((stepsCount / 8000) * 100));
 
   const activeBook = useMemo(
@@ -167,8 +200,9 @@ export function TodayPage({ theme }: TodayPageProps) {
     ? Math.min(100, Math.round((activeBook.pagesRead / Math.max(1, activeBook.totalPages)) * 100))
     : 0;
 
-  // Daily budget calculation
-  const dailyBudget = Math.max(20, Math.round((data.settings.monthlyBudget || 1800) / 30));
+  // Daily budget calculation (real values only, zero unexplained defaults)
+  const monthlyBudget = Math.max(0, data.settings.monthlyBudget || 0);
+  const dailyBudget = monthlyBudget > 0 ? Math.round(monthlyBudget / 30) : 0;
   const spentToday = useMemo(
     () =>
       data.transactions
@@ -204,25 +238,42 @@ export function TodayPage({ theme }: TodayPageProps) {
   }, [dialHour]);
 
   const firstName = useMemo(() => {
-    const full = (data.settings.displayName || 'Amra').trim();
-    return full.split(/\s+/)[0] || 'Amra';
+    const full = (data.settings.displayName || '').trim();
+    return full ? full.split(/\s+/)[0] : 'friend';
   }, [data.settings.displayName]);
 
-  // "How full is today?" — 28 half-hour bars from 07:00 to 21:00
+  const realNowParts = getNowPartsInTz();
+
+  // "How full is today?" — Real Daily Workload Analyser (07:00–21:00 = 14h window)
   const halfHourBars = useMemo(() => {
     const slots = Array.from({ length: 28 }, (_, i) => 7 + i * 0.5);
     return slots.map((slotStart) => {
       const slotEnd = slotStart + 0.5;
-      const busyEvent = todayEvents.some((e) => e.startHour < slotEnd && e.startHour + (e.durationHours || 1) > slotStart);
-      const busyTask = todayTasks.some((t) => t.hour < slotEnd && t.hour + (t.duration || 0.5) > slotStart);
-      const isCurrent = dialHour >= slotStart && dialHour < slotEnd;
+      const evCount = todayEvents.filter((e) => e.startHour < slotEnd && e.startHour + (e.durationHours || 1) > slotStart).length;
+      const tkCount = todayTasks.filter((t) => !t.completed && t.hour < slotEnd && t.hour + (t.duration || 0.5) > slotStart).length;
+      const total = evCount + tkCount;
+      const isCurrent = realNowParts.fractionalHour >= slotStart && realNowParts.fractionalHour < slotEnd;
       return {
         hour: slotStart,
-        busy: busyEvent || busyTask,
+        busy: total > 0,
+        overlap: total > 1,
         isCurrent,
       };
     });
-  }, [todayEvents, todayTasks, dialHour]);
+  }, [todayEvents, todayTasks, realNowParts.fractionalHour]);
+
+  const workloadStats = useMemo(() => {
+    const availableHours = 14;
+    const taskHours = todayTasks.filter((t) => !t.completed).reduce((s, t) => s + (t.duration || 0.5), 0);
+    const eventHours = todayEvents.reduce((s, e) => s + (e.durationHours || 1), 0);
+    const totalScheduled = Math.round((taskHours + eventHours) * 10) / 10;
+    const overlaps = halfHourBars.filter((b) => b.overlap).length * 0.5;
+    const busyHours = halfHourBars.filter((b) => b.busy).length * 0.5;
+    const freeHours = Math.max(0, Math.round((availableHours - busyHours) * 10) / 10);
+    const pct = Math.min(100, Math.round((totalScheduled / availableHours) * 100));
+    const status = pct >= 85 || overlaps > 0 ? 'Overloaded' : pct >= 45 ? 'Balanced' : 'Light';
+    return { availableHours, taskHours, eventHours, totalScheduled, overlaps, freeHours, pct, status };
+  }, [todayTasks, todayEvents, halfHourBars]);
 
   // Week Monday-first dates for Habits matrix
   const weekDatesMonFirst = useMemo(() => {
@@ -230,15 +281,14 @@ export function TodayPage({ theme }: TodayPageProps) {
     return [...sunFirst.slice(1), addDays(sunFirst[0], 7)];
   }, [todayKey]);
 
-  // Sleep 7-day stepped history
+  // Sleep 7-day stepped history (real logs only)
   const sleepDays = useMemo(() => {
     return Array.from({ length: 7 }, (_, i) => {
       const dk = addDays(todayKey, i - 6);
       const existing = data.healthLogs.find((l) => l.date === dk);
-      const fallbackPattern = [6.2, 7.0, 7.6, 5.8, 7.3, 6.4, 7.5];
       return {
         dateKey: dk,
-        hours: existing?.sleepHours ?? fallbackPattern[i],
+        hours: existing?.sleepHours ?? 0,
         isToday: dk === todayKey,
       };
     });
@@ -382,40 +432,64 @@ export function TodayPage({ theme }: TodayPageProps) {
             ))}
           </div>
 
-          {/* "How full is today?" half-hour bar strip */}
-          <section className="grolan-card px-5 py-4">
-            <div className="flex items-center justify-between gap-2 mb-3.5">
-              <h2 className="text-[14.5px] font-medium" style={{ color: theme.textPrimary }}>
-                How full is today?
-              </h2>
-              <span className="text-[11.5px]" style={{ color: theme.textMuted }}>
-                Each bar is half an hour
+          {/* "How full is today?" Daily Workload Analyser */}
+          <section className="grolan-card px-5 py-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-[14.5px] font-medium" style={{ color: theme.textPrimary }}>
+                  How full is today?
+                </h2>
+                <span
+                  className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                  style={{
+                    background:
+                      workloadStats.status === 'Overloaded'
+                        ? 'rgba(239,68,68,0.16)'
+                        : workloadStats.status === 'Balanced'
+                          ? 'rgba(245,158,11,0.18)'
+                          : 'rgba(16,185,129,0.16)',
+                    color:
+                      workloadStats.status === 'Overloaded'
+                        ? '#ef4444'
+                        : workloadStats.status === 'Balanced'
+                          ? '#d97706'
+                          : '#059669',
+                  }}
+                >
+                  {workloadStats.status} · {workloadStats.pct}%
+                </span>
+              </div>
+              <span className="text-[11px] tabular-nums" style={{ color: theme.textMuted }}>
+                {workloadStats.totalScheduled}h booked · {workloadStats.freeHours}h free
+                {workloadStats.overlaps > 0 ? ` · ${workloadStats.overlaps}h overlap!` : ''}
               </span>
             </div>
 
-            <div className="flex items-end justify-between gap-[4px] h-[64px]">
+            <div className="flex items-end justify-between gap-[4px] h-[56px]">
               {halfHourBars.map((bar) => (
                 <button
                   key={bar.hour}
                   type="button"
                   onClick={() => setDialHour(bar.hour)}
-                  title={`${Math.floor(bar.hour)}:${bar.hour % 1 ? '30' : '00'}`}
+                  title={`${Math.floor(bar.hour)}:${bar.hour % 1 ? '30' : '00'}${bar.overlap ? ' (Overlap!)' : bar.busy ? ' (Scheduled)' : ' (Free)'}`}
                   aria-label={`Jump dial to ${Math.floor(bar.hour)}:${bar.hour % 1 ? '30' : '00'}`}
                   className="relative flex-1 flex items-end justify-center h-full cursor-pointer group"
                 >
                   <span
                     className="w-full max-w-[9px] rounded-full transition-all duration-200 group-hover:opacity-90 flex flex-col items-center pt-1.5"
                     style={{
-                      height: bar.isCurrent ? '96%' : bar.busy ? '78%' : '14%',
-                      background: bar.isCurrent
-                        ? '#ffe029'
-                        : bar.busy
-                          ? theme.isDark
-                            ? 'rgba(220,228,248,0.45)'
-                            : '#c7ccd8'
-                          : theme.isDark
-                            ? 'rgba(255,255,255,0.16)'
-                            : '#d5d9e2',
+                      height: bar.isCurrent ? '96%' : bar.overlap ? '92%' : bar.busy ? '74%' : '14%',
+                      background: bar.overlap
+                        ? '#ef4444'
+                        : bar.isCurrent
+                          ? '#ffe029'
+                          : bar.busy
+                            ? theme.isDark
+                              ? 'rgba(220,228,248,0.52)'
+                              : '#64748b'
+                            : theme.isDark
+                              ? 'rgba(255,255,255,0.16)'
+                              : '#d5d9e2',
                       boxShadow: bar.isCurrent ? '0 4px 12px -2px rgba(245, 200, 20, 0.6)' : undefined,
                     }}
                   >
@@ -856,7 +930,9 @@ export function TodayPage({ theme }: TodayPageProps) {
             <button
               type="button"
               onClick={() => {
-                setTimerRunning((r) => !r);
+                if (timerRunning) pauseTimer();
+                else if (timerSeconds < timerDurationSec && timerSeconds > 0) resumeTimer();
+                else startTimer({ durationSec: timerDurationSec, label: 'Focus session', subject: 'General', source: 'dashboard' });
                 playChime('clay', data.settings.soundEnabled);
               }}
               className="flex-1 py-2.5 px-4 rounded-full bg-white text-[#18181b] text-[13.5px] font-medium flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-95 clay-pill"
@@ -867,8 +943,7 @@ export function TodayPage({ theme }: TodayPageProps) {
             <button
               type="button"
               onClick={() => {
-                setTimerRunning(false);
-                setTimerSeconds(timerDurationSec);
+                resetTimer(timerDurationSec);
                 playChime('soft', data.settings.soundEnabled);
               }}
               aria-label="Reset timer"
@@ -1003,7 +1078,11 @@ export function TodayPage({ theme }: TodayPageProps) {
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  onClick={() => updateHealthLog(todayKey, { mood: m.key })}
+                  onClick={() => {
+                    updateHealthLog(todayKey, { mood: m.key });
+                    setYearMood(todayKey, m.key);
+                    showToast(`Mood logged: ${m.label} (synced to Health & Year Dots)`);
+                  }}
                   title={m.label}
                   className="w-full py-2 flex items-center justify-center cursor-pointer transition-transform hover:scale-110"
                 >
@@ -1094,6 +1173,239 @@ export function TodayPage({ theme }: TodayPageProps) {
           </div>
         </section>
       </div>
+
+      {/* Customizable Extra Dashboard Widgets */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+        <span className="text-xs font-medium" style={{ color: theme.textMuted }}>
+          Custom Control Centre Widgets ({extraWidgets.length})
+        </span>
+        <button
+          type="button"
+          onClick={() => setWidgetEditorOpen((v) => !v)}
+          className="px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer sunny-glass-subtle"
+          style={{ color: theme.textPrimary }}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          {widgetEditorOpen ? 'Done Customizing' : '+ Add / Arrange Widgets'}
+        </button>
+      </div>
+
+      {widgetEditorOpen && (
+        <section className="grolan-card p-5 space-y-3">
+          <p className="text-xs font-medium" style={{ color: theme.textMuted }}>
+            Click to add any section widget right onto your Dashboard:
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(WIDGET_META) as ExtraWidgetId[]).map((id) => {
+              const active = extraWidgets.some((w) => w.id === id);
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() =>
+                    setExtraWidgets((prev) =>
+                      active ? prev.filter((w) => w.id !== id) : [...prev, { id, span: 'half' }]
+                    )
+                  }
+                  className="px-3.5 py-1.5 rounded-full text-xs font-medium border cursor-pointer"
+                  style={{
+                    background: active ? theme.accent : theme.subtleBg,
+                    color: active ? theme.accentText : theme.textPrimary,
+                    borderColor: active ? theme.accent : theme.subtleBorder,
+                  }}
+                >
+                  {active ? '✓ ' : '+ '}
+                  {WIDGET_META[id].title}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {extraWidgets.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {extraWidgets.map((w, idx) => {
+            const studyProg = loadStudyProgress(todayKey);
+            const totalIncome = data.transactions.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+            const totalExpense = data.transactions.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+            const openAssignments = data.assignments.filter((a) => !a.done);
+            const upcomingEvs = data.events.filter((e) => e.date >= todayKey).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4);
+            const doneTasksWeek = data.tasks.filter((t) => t.completed).length;
+
+            return (
+              <section
+                key={w.id}
+                className={`grolan-card p-5 space-y-3 ${w.span === 'full' ? 'lg:col-span-2' : ''}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[16px] font-medium" style={{ color: theme.textPrimary }}>
+                    {WIDGET_META[w.id].title}
+                  </h3>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() =>
+                        setExtraWidgets((prev) => {
+                          const next = [...prev];
+                          if (idx > 0) [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                          return next;
+                        })
+                      }
+                      aria-label="Move widget up"
+                      className="w-7 h-7 rounded-full flex items-center justify-center sunny-glass-subtle disabled:opacity-35 cursor-pointer"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === extraWidgets.length - 1}
+                      onClick={() =>
+                        setExtraWidgets((prev) => {
+                          const next = [...prev];
+                          if (idx < next.length - 1) [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                          return next;
+                        })
+                      }
+                      aria-label="Move widget down"
+                      className="w-7 h-7 rounded-full flex items-center justify-center sunny-glass-subtle disabled:opacity-35 cursor-pointer"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExtraWidgets((prev) =>
+                          prev.map((item) => (item.id === w.id ? { ...item, span: item.span === 'half' ? 'full' : 'half' } : item))
+                        )
+                      }
+                      aria-label="Resize widget"
+                      className="w-7 h-7 rounded-full flex items-center justify-center sunny-glass-subtle cursor-pointer"
+                    >
+                      {w.span === 'full' ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExtraWidgets((prev) => prev.filter((item) => item.id !== w.id))}
+                      aria-label="Remove widget"
+                      className="w-7 h-7 rounded-full flex items-center justify-center sunny-glass-subtle cursor-pointer text-rose-500"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {w.id === 'events' && (
+                  <div className="space-y-2 text-xs">
+                    {upcomingEvs.length === 0 ? (
+                      <p style={{ color: theme.textMuted }}>No upcoming events yet. Add one in Calendar.</p>
+                    ) : (
+                      upcomingEvs.map((ev) => (
+                        <div key={ev.id} className="flex items-center justify-between px-3 py-2 rounded-xl" style={{ background: theme.subtleBg }}>
+                          <span className="font-medium truncate">{ev.title}</span>
+                          <span className="tabular-nums opacity-75 shrink-0">{ev.date.slice(5)} · {formatClockPreference(ev.startHour)}</span>
+                        </div>
+                      ))
+                    )}
+                    <button type="button" onClick={() => setActivePage('calendar')} className="text-xs font-semibold cursor-pointer" style={{ color: theme.accent }}>
+                      Open Calendar →
+                    </button>
+                  </div>
+                )}
+
+                {w.id === 'goals' && (
+                  <div className="space-y-2 text-xs">
+                    {data.plans.length === 0 ? (
+                      <p style={{ color: theme.textMuted }}>No goals added yet.</p>
+                    ) : (
+                      data.plans.slice(0, 4).map((p) => (
+                        <div key={p.id} className="flex items-center justify-between px-3 py-2 rounded-xl" style={{ background: theme.subtleBg }}>
+                          <span className="font-medium truncate">{p.title}</span>
+                          <span className="tabular-nums font-semibold">{p.progress}%</span>
+                        </div>
+                      ))
+                    )}
+                    <button type="button" onClick={() => setActivePage('plans')} className="text-xs font-semibold cursor-pointer" style={{ color: theme.accent }}>
+                      Manage Goals →
+                    </button>
+                  </div>
+                )}
+
+                {w.id === 'study' && (
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                    <div className="p-3 rounded-2xl" style={{ background: theme.subtleBg }}>
+                      <p className="text-lg font-semibold tabular-nums">{studyProg.xp}</p>
+                      <p className="opacity-70">XP</p>
+                    </div>
+                    <div className="p-3 rounded-2xl" style={{ background: theme.subtleBg }}>
+                      <p className="text-lg font-semibold tabular-nums">{studyProg.streakDays}d</p>
+                      <p className="opacity-70">Streak</p>
+                    </div>
+                    <div className="p-3 rounded-2xl" style={{ background: theme.subtleBg }}>
+                      <p className="text-lg font-semibold tabular-nums">{studyProg.restPasses}</p>
+                      <p className="opacity-70">Passes</p>
+                    </div>
+                  </div>
+                )}
+
+                {w.id === 'money' && (
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs grolan-money-sensitive">
+                    <div className="p-3 rounded-2xl" style={{ background: theme.subtleBg }}>
+                      <p className="text-base font-semibold tabular-nums text-emerald-600">${totalIncome.toFixed(0)}</p>
+                      <p className="opacity-70">Income</p>
+                    </div>
+                    <div className="p-3 rounded-2xl" style={{ background: theme.subtleBg }}>
+                      <p className="text-base font-semibold tabular-nums text-rose-500">${totalExpense.toFixed(0)}</p>
+                      <p className="opacity-70">Spent</p>
+                    </div>
+                    <div className="p-3 rounded-2xl" style={{ background: theme.subtleBg }}>
+                      <p className="text-base font-semibold tabular-nums">${(totalIncome - totalExpense).toFixed(0)}</p>
+                      <p className="opacity-70">Net</p>
+                    </div>
+                  </div>
+                )}
+
+                {w.id === 'deadlines' && (
+                  <div className="space-y-1.5 text-xs">
+                    {openAssignments.length === 0 ? (
+                      <p style={{ color: theme.textMuted }}>All caught up on deadlines!</p>
+                    ) : (
+                      openAssignments.slice(0, 4).map((a) => (
+                        <div key={a.id} className="flex items-center justify-between px-3 py-2 rounded-xl" style={{ background: theme.subtleBg }}>
+                          <span className="font-medium truncate">{a.title} ({a.subject})</span>
+                          <span className="opacity-70">{a.dueDate || 'No date'}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {w.id === 'journal_prompt' && (
+                  <div className="space-y-2 text-xs">
+                    <p className="italic" style={{ color: theme.textSecondary }}>
+                      “What small win or quiet detail made today worth remembering?”
+                    </p>
+                    <button type="button" onClick={() => setActivePage('journal')} className="px-3.5 py-1.5 rounded-full font-semibold cursor-pointer" style={{ background: theme.accent, color: theme.accentText }}>
+                      Write in Journal
+                    </button>
+                  </div>
+                )}
+
+                {w.id === 'weekly_summary' && (
+                  <div className="space-y-1.5 text-xs" style={{ color: theme.textSecondary }}>
+                    <p>• Tasks completed: <strong>{doneTasksWeek}</strong></p>
+                    <p>• Water today: <strong>{healthToday.waterGlasses}/{waterGoal}</strong></p>
+                    <p>• Habits logged today: <strong>{habitsDoneToday}/{data.habits.length}</strong></p>
+                    <p>• Study hours today: <strong>{(data.studyByDate[todayKey] || 0).toFixed(1)}h</strong></p>
+                    <p className="text-[11px] opacity-70 pt-1">Calculated live on device — works 100% offline.</p>
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
 
       {/* On narrower screens (< xl), display RightPanel below the main dashboard */}
       <div className="xl:hidden pt-2">

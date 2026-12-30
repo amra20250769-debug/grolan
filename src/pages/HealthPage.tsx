@@ -6,10 +6,14 @@ import {
   Droplet,
   Moon,
   RotateCcw,
-  ShoppingBasket,
-  Sun,
-  Utensils,
   Plus,
+  Settings2,
+  Sun,
+  Trash2,
+  Sparkles,
+  Flame,
+  SkipForward,
+  X,
 } from 'lucide-react';
 import {
   CardDuckGraphic,
@@ -29,56 +33,68 @@ interface HealthPageProps {
   theme: SkyThemeConfig;
 }
 
+type MuscleGroup = 'chest' | 'shoulders' | 'arms' | 'back' | 'core' | 'legs';
+
 interface ExerciseDef {
   id: string;
   name: string;
+  type: 'strength' | 'cardio' | 'mobility' | 'other';
   meta: string;
   sets: number;
-  muscles: ('chest' | 'shoulders' | 'arms' | 'back' | 'core' | 'legs')[];
+  reps?: number;
+  weight?: string;
+  durationMin?: number;
+  notes?: string;
+  muscles: MuscleGroup[];
   badgeBg: string;
   badgeText: string;
 }
 
-const EXERCISES: ExerciseDef[] = [
-  { id: 'pushups', name: 'Push-ups', meta: '3 × 12 reps · Chest, Arms', sets: 3, muscles: ['chest', 'arms'], badgeBg: '#ffe2e2', badgeText: '#c53030' },
-  { id: 'press', name: 'Dumbbell press', meta: '3 × 10 × 8 kg · Shoulders, Arms', sets: 3, muscles: ['shoulders', 'arms'], badgeBg: '#fef3c7', badgeText: '#b45309' },
-  { id: 'row', name: 'Bent-over row', meta: '3 × 10 × 10 kg · Upper back, Arms', sets: 3, muscles: ['back', 'arms'], badgeBg: '#e0f2fe', badgeText: '#0369a1' },
-  { id: 'raises', name: 'Shoulder raises', meta: '3 × 12 × 5 kg · Shoulders', sets: 3, muscles: ['shoulders'], badgeBg: '#f3e8ff', badgeText: '#7e22ce' },
-  { id: 'hollow', name: 'Hollow hold', meta: '2 × 45s · Core', sets: 2, muscles: ['core'], badgeBg: '#dcfce7', badgeText: '#15803d' },
-  { id: 'squats', name: 'Goblet squats', meta: '3 × 12 · Quads, Glutes, Legs', sets: 3, muscles: ['legs'], badgeBg: '#ffedd5', badgeText: '#c2410c' },
-];
-
-const TOTAL_SETS = EXERCISES.reduce((sum, ex) => sum + ex.sets, 0);
-
-interface PlateDef {
-  key: 'veg' | 'protein' | 'grains' | 'fruit';
-  label: string;
-  goal: number;
-  color: string;
-  soft: string;
+interface WaterBottleSettings {
+  capacity: number; // per pour/glass
+  unit: 'ml' | 'oz';
+  dailyGoal: number; // number of pours/glasses
+  style: 'classic' | 'slim' | 'flask';
 }
 
-const PLATE_GROUPS: PlateDef[] = [
-  { key: 'veg', label: 'Vegetables', goal: 3, color: '#16a34a', soft: '#d9f5e3' },
-  { key: 'protein', label: 'Protein', goal: 2, color: '#ef4444', soft: '#fde1e1' },
-  { key: 'grains', label: 'Grains', goal: 2, color: '#f59e0b', soft: '#fef0c7' },
-  { key: 'fruit', label: 'Fruit', goal: 2, color: '#8b5cf6', soft: '#ece5ff' },
+type HabitTrackMode = 'checkbox' | 'switch' | 'button' | 'numeric';
+type HabitFrequency = 'daily' | 'weekly';
+
+interface HabitMeta {
+  frequency: HabitFrequency;
+  mode: HabitTrackMode;
+  skippedDates: string[];
+  countsByDate: Record<string, number>;
+}
+
+const DEFAULT_WATER_SETTINGS: WaterBottleSettings = {
+  capacity: 250,
+  unit: 'ml',
+  dailyGoal: 8,
+  style: 'classic',
+};
+
+const MUSCLE_OPTIONS: { id: MuscleGroup; label: string }[] = [
+  { id: 'chest', label: 'Chest' },
+  { id: 'shoulders', label: 'Shoulders' },
+  { id: 'arms', label: 'Arms' },
+  { id: 'back', label: 'Back' },
+  { id: 'core', label: 'Core' },
+  { id: 'legs', label: 'Legs' },
 ];
 
-const WEEKLY_MEALS = [
-  { day: 'MON', name: 'Lentil soup', bg: '#efe7fd', items: ['Red lentils', 'Carrots', 'Onions'] },
-  { day: 'TUE', name: 'Chickpea curry', bg: '#e3f9ec', items: ['Chickpeas', 'Coconut milk', 'Spinach'] },
-  { day: 'WED', name: 'Pasta primavera', bg: '#e3f9ec', items: ['Pasta', 'Courgette', 'Parmesan'] },
-  { day: 'THU', name: 'Salmon + greens', bg: '#e3f9ec', items: ['Salmon', 'Broccoli', 'Lemons'] },
-  { day: 'FRI', name: 'Veggie tacos', bg: '#e3f9ec', items: ['Tortillas', 'Black beans', 'Avocados'] },
-  { day: 'SAT', name: 'Shakshuka', bg: '#e3f9ec', items: ['Tomatoes', 'Peas', 'Potatoes'] },
-  { day: 'SUN', name: 'Roast bowl', bg: '#e3f9ec', items: ['Rice', 'Carrots', 'Broccoli'] },
-];
+const HABIT_COLORS = ['#0ea5e9', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#ef4444'];
+const WATER_SETTINGS_KEY = 'grolan-water-settings-v1';
+const EXERCISES_KEY = 'grolan-custom-exercises-v1';
+const HABIT_META_KEY = 'grolan-habit-meta-v1';
 
-const DEFAULT_GROCERY = [
-  'Avocados', 'Black beans', 'Broccoli', 'Carrots', 'Chickpeas', 'Coconut milk',
-  'Courgette', 'Lemons', 'Onions', 'Parmesan', 'Pasta', 'Peas',
-  'Potatoes', 'Red lentils', 'Rice', 'Salmon', 'Spinach', 'Tomatoes', 'Tortillas',
+const EXERCISE_BADGES = [
+  { bg: '#ffe2e2', text: '#c53030' },
+  { bg: '#fef3c7', text: '#b45309' },
+  { bg: '#e0f2fe', text: '#0369a1' },
+  { bg: '#f3e8ff', text: '#7e22ce' },
+  { bg: '#dcfce7', text: '#15803d' },
+  { bg: '#ffedd5', text: '#c2410c' },
 ];
 
 function formatSleepHour(h: number): string {
@@ -113,36 +129,95 @@ export function HealthPage({ theme }: HealthPageProps) {
     getHealthLog,
     updateHealthLog,
     incrementWater,
-    addFamilyTask,
-    toggleFamilyTask,
+    updateSettings,
+    addHabit,
+    toggleHabitDate,
+    deleteHabit,
     showToast,
   } = usePlanner();
   const { triggerReaction } = useAvatar();
 
+  const [waterSettings, setWaterSettings] = useState<WaterBottleSettings>(() => {
+    try {
+      const raw = localStorage.getItem(WATER_SETTINGS_KEY);
+      if (raw) return { ...DEFAULT_WATER_SETTINGS, ...JSON.parse(raw) };
+    } catch {
+      // ignore
+    }
+    return {
+      ...DEFAULT_WATER_SETTINGS,
+      dailyGoal: Math.max(1, data.settings.waterGoal || 8),
+    };
+  });
+  const [waterEditOpen, setWaterEditOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WATER_SETTINGS_KEY, JSON.stringify(waterSettings));
+    } catch {
+      // ignore
+    }
+  }, [waterSettings]);
+
   const healthToday = getHealthLog(todayKey);
-  const waterGoal = Math.max(1, data.settings.waterGoal || 8);
+  const waterGoal = Math.max(1, waterSettings.dailyGoal || data.settings.waterGoal || 8);
+  const pourAmount = Math.max(10, waterSettings.capacity || 250);
   const waterLeft = Math.max(0, waterGoal - healthToday.waterGlasses);
   const waterPct = Math.min(100, Math.round((healthToday.waterGlasses / waterGoal) * 100));
-  const waterMl = healthToday.waterGlasses * 250;
-  const waterGoalMl = waterGoal * 250;
+  const waterVolume = healthToday.waterGlasses * pourAmount;
+  const waterGoalVolume = waterGoal * pourAmount;
   const [bottleShakeTick, setBottleShakeTick] = useState(0);
   const [bottleShaking, setBottleShaking] = useState(false);
 
   const handleDrinkBottle = () => {
     incrementWater(todayKey, 1);
     playChime('splash', data.settings.soundEnabled);
-    triggerReaction('sip', 'Stay hydrated! +1 glass logged');
+    triggerReaction('sip', `Stay hydrated! +${pourAmount} ${waterSettings.unit} logged`);
     setBottleShakeTick((t) => t + 1);
     setBottleShaking(true);
     window.setTimeout(() => setBottleShaking(false), 560);
   };
 
-  const stepsCount = Math.min(18000, Math.round((healthToday.movementMinutes || 36) * 118));
+  const scrollToSection = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const stepsCount = Math.min(30000, Math.round((healthToday.movementMinutes || 0) * 118));
   const stepsPct = Math.min(100, Math.round((stepsCount / 8000) * 100));
   const remainingSteps = Math.max(0, 8000 - stepsCount);
   const toLighthouse = Math.max(0, 6000 - stepsCount);
 
-  // Gym state (persisted per day in localStorage)
+  // Custom Exercises state (clean slate, user creates their own)
+  const [exercises, setExercises] = useState<ExerciseDef[]>(() => {
+    try {
+      const raw = localStorage.getItem(EXERCISES_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [exFormOpen, setExFormOpen] = useState(false);
+  const [exName, setExName] = useState('');
+  const [exType, setExType] = useState<ExerciseDef['type']>('strength');
+  const [exSets, setExSets] = useState('3');
+  const [exReps, setExReps] = useState('12');
+  const [exWeight, setExWeight] = useState('');
+  const [exDuration, setExDuration] = useState('');
+  const [exNotes, setExNotes] = useState('');
+  const [exMuscles, setExMuscles] = useState<MuscleGroup[]>(['core']);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXERCISES_KEY, JSON.stringify(exercises));
+    } catch {
+      // ignore
+    }
+  }, [exercises]);
+
+  const totalSets = Math.max(0, exercises.reduce((sum, ex) => sum + ex.sets, 0));
+
+  // Gym state (persisted per day in localStorage, clean slate)
   const [doneSets, setDoneSets] = useState<Record<string, boolean>>(() => {
     try {
       const raw = localStorage.getItem(`grolan-gym-${todayKey}`);
@@ -150,12 +225,7 @@ export function HealthPage({ theme }: HealthPageProps) {
     } catch {
       // ignore
     }
-    return {
-      'pushups-1': true,
-      'pushups-2': true,
-      'pushups-3': true,
-      'press-1': true,
-    };
+    return {};
   });
 
   const [restSeconds, setRestSeconds] = useState<number>(0);
@@ -177,13 +247,20 @@ export function HealthPage({ theme }: HealthPageProps) {
   }, [restSeconds]);
 
   const completedSetsCount = useMemo(
-    () => Object.values(doneSets).filter(Boolean).length,
-    [doneSets]
+    () =>
+      exercises.reduce((sum, ex) => {
+        let count = 0;
+        for (let i = 1; i <= ex.sets; i++) {
+          if (doneSets[`${ex.id}-${i}`]) count++;
+        }
+        return sum + count;
+      }, 0),
+    [exercises, doneSets]
   );
 
   const activeMuscles = useMemo(() => {
     const map: Record<string, boolean> = {};
-    EXERCISES.forEach((ex) => {
+    exercises.forEach((ex) => {
       for (let i = 1; i <= ex.sets; i++) {
         if (doneSets[`${ex.id}-${i}`]) {
           ex.muscles.forEach((m) => (map[m] = true));
@@ -191,7 +268,7 @@ export function HealthPage({ theme }: HealthPageProps) {
       }
     });
     return map;
-  }, [doneSets]);
+  }, [exercises, doneSets]);
 
   const toggleSet = (exId: string, setNum: number) => {
     const key = `${exId}-${setNum}`;
@@ -200,6 +277,43 @@ export function HealthPage({ theme }: HealthPageProps) {
       if (next) setRestSeconds(60);
       return { ...prev, [key]: next };
     });
+  };
+
+  const handleAddExercise = () => {
+    const name = exName.trim();
+    if (!name) return;
+    const setsNum = Math.max(1, Math.min(10, parseInt(exSets, 10) || 1));
+    const badge = EXERCISE_BADGES[exercises.length % EXERCISE_BADGES.length];
+    const parts: string[] = [exType];
+    if (exReps.trim()) parts.push(`${setsNum} × ${exReps.trim()} reps`);
+    if (exWeight.trim()) parts.push(exWeight.trim());
+    if (exDuration.trim()) parts.push(`${exDuration.trim()} min`);
+    const nextEx: ExerciseDef = {
+      id: `ex-${Date.now()}`,
+      name,
+      type: exType,
+      meta: parts.join(' · '),
+      sets: setsNum,
+      reps: parseInt(exReps, 10) || undefined,
+      weight: exWeight.trim() || undefined,
+      durationMin: parseInt(exDuration, 10) || undefined,
+      notes: exNotes.trim() || undefined,
+      muscles: exMuscles.length > 0 ? exMuscles : ['core'],
+      badgeBg: badge.bg,
+      badgeText: badge.text,
+    };
+    setExercises((prev) => [...prev, nextEx]);
+    setExName('');
+    setExWeight('');
+    setExDuration('');
+    setExNotes('');
+    setExFormOpen(false);
+    showToast(`Added exercise "${name}"`);
+  };
+
+  const handleDeleteExercise = (id: string) => {
+    setExercises((prev) => prev.filter((e) => e.id !== id));
+    showToast('Exercise removed');
   };
 
   // Interactive Sleep Arch Dial state (bedtime 20..27, wake 28..34)
@@ -250,96 +364,162 @@ export function HealthPage({ theme }: HealthPageProps) {
     };
   }, [updateSleepHandle, wakeHourExt, bedHourExt, todayKey, updateHealthLog]);
 
-  // Plate portions state (persisted per day)
-  const [plateCounts, setPlateCounts] = useState<Record<PlateDef['key'], number>>(() => {
+  // Habits Hub metadata (frequency, preferred tracking style, skipped days, numeric counters)
+  const [habitMeta, setHabitMeta] = useState<Record<string, HabitMeta>>(() => {
     try {
-      const raw = localStorage.getItem(`grolan-plate-${todayKey}`);
+      const raw = localStorage.getItem(HABIT_META_KEY);
       if (raw) return JSON.parse(raw);
     } catch {
       // ignore
     }
-    return { veg: 1, protein: 1, grains: 1, fruit: 0 };
+    return {};
   });
+  const [newHabitOpen, setNewHabitOpen] = useState(false);
+  const [habitTitle, setHabitTitle] = useState('');
+  const [habitTarget, setHabitTarget] = useState('1');
+  const [habitUnit, setHabitUnit] = useState('times');
+  const [habitFreq, setHabitFreq] = useState<HabitFrequency>('daily');
+  const [habitMode, setHabitMode] = useState<HabitTrackMode>('checkbox');
+  const [habitColor, setHabitColor] = useState(HABIT_COLORS[0]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`grolan-plate-${todayKey}`, JSON.stringify(plateCounts));
+      localStorage.setItem(HABIT_META_KEY, JSON.stringify(habitMeta));
     } catch {
       // ignore
     }
-  }, [plateCounts, todayKey]);
+  }, [habitMeta]);
 
-  const totalPortions = Object.values(plateCounts).reduce((a, b) => a + b, 0);
-  const platePct = Math.round((totalPortions / 9) * 100);
+  const getMetaFor = (id: string): HabitMeta =>
+    habitMeta[id] || { frequency: 'daily', mode: 'checkbox', skippedDates: [], countsByDate: {} };
 
-  const bumpPlate = (key: PlateDef['key'], goal: number) => {
-    setPlateCounts((prev) => ({
-      ...prev,
-      [key]: prev[key] >= goal ? 0 : prev[key] + 1,
-    }));
+  const handleCreateHabit = () => {
+    const title = habitTitle.trim();
+    if (!title) return;
+    const targetNum = Math.max(1, parseInt(habitTarget, 10) || 1);
+    const idBefore = new Set(data.habits.map((h) => h.id));
+    addHabit({
+      title,
+      target: targetNum,
+      unit: habitUnit.trim() || 'times',
+      color: habitColor,
+      completedDates: [],
+    });
+    // Store preferred tracking metadata on next render via title/pending map
+    try {
+      const pendingRaw = localStorage.getItem('grolan-habit-pending-meta');
+      const pending = pendingRaw ? JSON.parse(pendingRaw) : {};
+      pending[title.toLowerCase()] = {
+        frequency: habitFreq,
+        mode: habitMode,
+        skippedDates: [],
+        countsByDate: {},
+      };
+      localStorage.setItem('grolan-habit-pending-meta', JSON.stringify(pending));
+    } catch {
+      // ignore
+    }
+    void idBefore;
+    setHabitTitle('');
+    setHabitTarget('1');
+    setNewHabitOpen(false);
+    showToast(`Added habit "${title}"`);
   };
 
-  // Grocery list local checked overlay + real familyTasks integration
-  const [checkedGrocery, setCheckedGrocery] = useState<Record<string, boolean>>(() => {
-    try {
-      const raw = localStorage.getItem('grolan-grocery-checked');
-      if (raw) return JSON.parse(raw);
-    } catch {
-      // ignore
-    }
-    return { Carrots: true, Onions: true, 'Red lentils': true };
-  });
-
   useEffect(() => {
     try {
-      localStorage.setItem('grolan-grocery-checked', JSON.stringify(checkedGrocery));
-    } catch {
-      // ignore
-    }
-  }, [checkedGrocery]);
-
-  const familyShopping = data.familyTasks.filter((t) => t.kind === 'shopping');
-  const groceryCount = DEFAULT_GROCERY.filter((item) => checkedGrocery[item]).length;
-
-  const handleMealClick = (mealName: string, items: string[]) => {
-    const firstNew = items.find(
-      (i) => !familyShopping.some((ft) => ft.title.toLowerCase() === i.toLowerCase())
-    );
-    if (firstNew) {
-      addFamilyTask({
-        title: firstNew,
-        kind: 'shopping',
-        assigneeId: data.familyMembers[0]?.id || '',
-        completed: false,
-        dueDate: todayKey,
+      const pendingRaw = localStorage.getItem('grolan-habit-pending-meta');
+      if (!pendingRaw) return;
+      const pending = JSON.parse(pendingRaw) as Record<string, HabitMeta>;
+      let changed = false;
+      const next = { ...habitMeta };
+      data.habits.forEach((h) => {
+        const key = h.title.toLowerCase();
+        if (pending[key] && !next[h.id]) {
+          next[h.id] = pending[key];
+          delete pending[key];
+          changed = true;
+        }
       });
+      if (changed) {
+        setHabitMeta(next);
+        localStorage.setItem('grolan-habit-pending-meta', JSON.stringify(pending));
+      }
+    } catch {
+      // ignore
     }
-    showToast(`Added ${mealName} ingredients to shared grocery list`);
+  }, [data.habits, habitMeta]);
+
+  const toggleSkipHabit = (id: string) => {
+    setHabitMeta((prev) => {
+      const cur = prev[id] || { frequency: 'daily', mode: 'checkbox', skippedDates: [], countsByDate: {} };
+      const skipped = cur.skippedDates.includes(todayKey)
+        ? cur.skippedDates.filter((d) => d !== todayKey)
+        : [...cur.skippedDates, todayKey];
+      return { ...prev, [id]: { ...cur, skippedDates: skipped } };
+    });
   };
 
-  // 7-day steps history
+  const bumpHabitNumeric = (id: string, delta: number, target: number, alreadyDone: boolean) => {
+    setHabitMeta((prev) => {
+      const cur = prev[id] || { frequency: 'daily', mode: 'numeric', skippedDates: [], countsByDate: {} };
+      const val = Math.max(0, (cur.countsByDate[todayKey] || 0) + delta);
+      if (val >= target && !alreadyDone) {
+        toggleHabitDate(id, todayKey);
+      } else if (val < target && alreadyDone) {
+        toggleHabitDate(id, todayKey);
+      }
+      return { ...prev, [id]: { ...cur, countsByDate: { ...cur.countsByDate, [todayKey]: val } } };
+    });
+  };
+
+  const updateHabitMode = (id: string, mode: HabitTrackMode) => {
+    setHabitMeta((prev) => {
+      const cur = prev[id] || { frequency: 'daily', mode, skippedDates: [], countsByDate: {} };
+      return { ...prev, [id]: { ...cur, mode } };
+    });
+  };
+
+  const computeHabitStreak = (completedDates: string[], skippedDates: string[]) => {
+    let streak = 0;
+    for (let i = 0; i < 365; i++) {
+      const dk = addDays(todayKey, -i);
+      if (completedDates.includes(dk)) {
+        streak++;
+      } else if (skippedDates.includes(dk)) {
+        continue;
+      } else if (i === 0) {
+        continue;
+      } else {
+        break;
+      }
+    }
+    return streak;
+  };
+
+  // 7-day steps history (real logged healthLogs only)
   const weekSteps = useMemo(() => {
-    const fallback = [5600, 4200, 7400, 5800, 6900, 4700];
     return Array.from({ length: 7 }, (_, i) => {
       const dk = addDays(todayKey, i - 6);
       const dt = new Date(Number(dk.slice(0, 4)), Number(dk.slice(5, 7)) - 1, Number(dk.slice(8, 10)));
       const short = dt.toLocaleDateString('en-US', { weekday: 'short' });
-      const val = i === 6 ? stepsCount : fallback[i];
+      const log = data.healthLogs.find((l) => l.date === dk);
+      const val = i === 6 ? stepsCount : Math.round((log?.movementMinutes || 0) * 118);
       return { dateKey: dk, short, letter: short[0], val, isToday: i === 6 };
     });
-  }, [todayKey, stepsCount]);
+  }, [todayKey, stepsCount, data.healthLogs]);
 
-  // 7-night sleep constellation points
+  // 7-night sleep constellation points (real logged healthLogs only)
   const weekSleep = useMemo(() => {
-    const fallback = [6.4, 7.1, 7.8, 5.9, 7.4, 6.6];
     const items = Array.from({ length: 7 }, (_, i) => {
       const dk = addDays(todayKey, i - 6);
       const log = data.healthLogs.find((l) => l.date === dk);
-      const h = i === 6 ? plannedSleepHours : log?.sleepHours ?? fallback[i];
+      const h = i === 6 ? (log?.sleepHours ?? plannedSleepHours) : (log?.sleepHours ?? 0);
       return { dk, hours: h };
     });
-    const avg = items.reduce((sum, it) => sum + it.hours, 0) / 7;
-    const good = items.filter((it) => it.hours >= 7).length;
+    const logged = items.filter((it) => it.hours > 0);
+    const avg = logged.length > 0 ? logged.reduce((sum, it) => sum + it.hours, 0) / logged.length : 0;
+    const good = logged.filter((it) => it.hours >= 7).length;
     return { items, avg, good };
   }, [todayKey, data.healthLogs, plannedSleepHours]);
 
@@ -366,7 +546,7 @@ export function HealthPage({ theme }: HealthPageProps) {
           </InteractiveBuddy>
         </div>
         <p className="text-[14px] mt-1.5" style={{ color: theme.textSecondary }}>
-          Water, a workout, a walk, a good night and a full plate.
+          Water, workouts, walks, restful sleep, and the habits that stick.
         </p>
       </div>
 
@@ -376,7 +556,8 @@ export function HealthPage({ theme }: HealthPageProps) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 items-stretch">
         {/* 1. Water */}
         <section
-          className="clay-tile clay-matte-blue p-4 overflow-hidden min-h-[176px] flex flex-col justify-between text-white"
+          onClick={() => scrollToSection('water-section')}
+          className="clay-tile clay-matte-blue p-4 overflow-hidden min-h-[176px] flex flex-col justify-between text-white cursor-pointer transition-transform hover:-translate-y-0.5"
         >
           <div className="absolute inset-0 pointer-events-none">
             <CardDuckGraphic waterPct={waterPct} />
@@ -388,7 +569,10 @@ export function HealthPage({ theme }: HealthPageProps) {
             </span>
             <button
               type="button"
-              onClick={handleDrinkBottle}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleDrinkBottle();
+              }}
               className="w-8 h-8 rounded-full bg-white text-sky-600 flex items-center justify-center cursor-pointer transition-transform active:scale-90 clay-pill"
               aria-label="Add one glass of water"
             >
@@ -400,18 +584,19 @@ export function HealthPage({ theme }: HealthPageProps) {
               <DotMatrix value={healthToday.waterGlasses} dotSize={3.6} gap={1.8} color="#ffffff" />
               <div className="text-[11px] leading-tight pb-0.5 opacity-95">
                 <p>of {waterGoal}</p>
-                <p>glasses</p>
+                <p>pours</p>
               </div>
             </div>
             <p className="text-[11px] font-medium mt-2 opacity-90 tabular-nums">
-              {waterLeft > 0 ? `${waterMl} / ${waterGoalMl} ml` : 'Daily goal reached!'}
+              {waterLeft > 0 ? `${waterVolume} / ${waterGoalVolume} ${waterSettings.unit}` : 'Daily goal reached!'}
             </p>
           </div>
         </section>
 
         {/* 2. Steps */}
         <section
-          className="clay-tile clay-matte-green p-4 overflow-hidden min-h-[176px] flex flex-col justify-between text-white"
+          onClick={() => scrollToSection('steps-section')}
+          className="clay-tile clay-matte-green p-4 overflow-hidden min-h-[176px] flex flex-col justify-between text-white cursor-pointer transition-transform hover:-translate-y-0.5"
         >
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-[14.5px] font-medium">
@@ -430,7 +615,7 @@ export function HealthPage({ theme }: HealthPageProps) {
 
           <div className="grid grid-cols-7 gap-1.5 items-end h-11">
             {weekSteps.map((d) => {
-              const hPct = Math.max(25, Math.min(100, Math.round((d.val / 8000) * 100)));
+              const hPct = Math.max(12, Math.min(100, Math.round((d.val / 8000) * 100)));
               return (
                 <div key={d.dateKey} className="flex flex-col items-center gap-1 h-full justify-end">
                   <span
@@ -449,7 +634,8 @@ export function HealthPage({ theme }: HealthPageProps) {
 
         {/* 3. Gym */}
         <section
-          className="clay-tile clay-matte-orange p-4 overflow-hidden min-h-[176px] flex flex-col justify-between text-white"
+          onClick={() => scrollToSection('gym-section')}
+          className="clay-tile clay-matte-orange p-4 overflow-hidden min-h-[176px] flex flex-col justify-between text-white cursor-pointer transition-transform hover:-translate-y-0.5"
         >
           <div className="flex items-center justify-between gap-1.5">
             <span className="flex items-center gap-1.5 text-[14.5px] font-medium shrink-0">
@@ -457,7 +643,7 @@ export function HealthPage({ theme }: HealthPageProps) {
               Gym
             </span>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/22 truncate">
-              Full body + core
+              {exercises.length} exercises
             </span>
           </div>
 
@@ -465,7 +651,7 @@ export function HealthPage({ theme }: HealthPageProps) {
             <div className="flex items-end gap-2">
               <DotMatrix value={completedSetsCount} dotSize={3.4} gap={1.7} color="#ffffff" />
               <div className="text-[11px] leading-tight pb-0.5 opacity-95">
-                <p>of {TOTAL_SETS}</p>
+                <p>of {totalSets}</p>
                 <p>sets</p>
               </div>
             </div>
@@ -474,14 +660,14 @@ export function HealthPage({ theme }: HealthPageProps) {
 
           <div
             className="grid gap-[3px] pt-1"
-            style={{ gridTemplateColumns: `repeat(${TOTAL_SETS}, minmax(0, 1fr))` }}
+            style={{ gridTemplateColumns: `repeat(${Math.max(1, totalSets)}, minmax(0, 1fr))` }}
           >
-            {Array.from({ length: TOTAL_SETS }, (_, i) => (
+            {Array.from({ length: Math.max(1, totalSets) }, (_, i) => (
               <span
                 key={i}
                 className="h-4 rounded-[3px] transition-colors"
                 style={{
-                  background: i < completedSetsCount ? '#ffffff' : 'rgba(255,255,255,0.28)',
+                  background: totalSets > 0 && i < completedSetsCount ? '#ffffff' : 'rgba(255,255,255,0.28)',
                 }}
               />
             ))}
@@ -490,7 +676,8 @@ export function HealthPage({ theme }: HealthPageProps) {
 
         {/* 4. Sleep */}
         <section
-          className="clay-tile clay-matte-purple p-4 overflow-hidden min-h-[176px] flex flex-col justify-between text-white"
+          onClick={() => scrollToSection('sleep-section')}
+          className="clay-tile clay-matte-purple p-4 overflow-hidden min-h-[176px] flex flex-col justify-between text-white cursor-pointer transition-transform hover:-translate-y-0.5"
         >
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-[14.5px] font-medium">
@@ -521,36 +708,108 @@ export function HealthPage({ theme }: HealthPageProps) {
       {/* ================================================================= */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Water Bottle Card */}
-        <section className="lg:col-span-4 grolan-card p-5 flex flex-col justify-between min-h-[340px]">
-          <div className="flex items-start justify-between">
+        <section id="water-section" className="lg:col-span-4 grolan-card p-5 flex flex-col justify-between min-h-[340px] scroll-mt-20">
+          <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="text-[18px] font-normal flex items-center gap-1.5" style={{ color: theme.textPrimary }}>
                 <Droplet className="w-4 h-4 text-sky-500" />
                 Water
               </h2>
               <p className="text-[12px] mt-0.5 tabular-nums" style={{ color: theme.textMuted }}>
-                {waterMl} / {waterGoalMl} ml · {healthToday.waterGlasses} of {waterGoal} glasses
+                {waterVolume} / {waterGoalVolume} {waterSettings.unit} · {healthToday.waterGlasses} of {waterGoal} pours
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                incrementWater(todayKey, -1);
-                playChime('soft', data.settings.soundEnabled);
-              }}
-              disabled={healthToday.waterGlasses <= 0}
-              className="px-3 py-1.5 rounded-full text-[12px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-35 clay-pill"
-              style={{
-                background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f3f5f8',
-                color: theme.textPrimary,
-              }}
-            >
-              <RotateCcw className="w-3 h-3" />
-              Undo
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setWaterEditOpen((v) => !v)}
+                className="p-1.5 rounded-full cursor-pointer"
+                style={{
+                  background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f3f5f8',
+                  color: theme.textPrimary,
+                }}
+                aria-label="Customize water bottle"
+                title="Customize bottle & daily goal"
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  incrementWater(todayKey, -1);
+                  playChime('soft', data.settings.soundEnabled);
+                }}
+                disabled={healthToday.waterGlasses <= 0}
+                className="px-3 py-1.5 rounded-full text-[12px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-35 clay-pill"
+                style={{
+                  background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f3f5f8',
+                  color: theme.textPrimary,
+                }}
+              >
+                <RotateCcw className="w-3 h-3" />
+                Undo
+              </button>
+            </div>
           </div>
 
-          {/* Interactive Water Bottle */}
+          {waterEditOpen && (
+            <div
+              className="mt-2 p-3 rounded-2xl grid grid-cols-2 gap-2 text-[11.5px]"
+              style={{ background: theme.isDark ? 'rgba(255,255,255,0.06)' : '#f1f5f9' }}
+            >
+              <label className="space-y-1">
+                <span style={{ color: theme.textMuted }}>Pour size</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={2000}
+                  value={waterSettings.capacity}
+                  onChange={(e) => setWaterSettings((s) => ({ ...s, capacity: Math.max(10, Number(e.target.value) || 250) }))}
+                  className="sunny-input w-full rounded-lg px-2 py-1 text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span style={{ color: theme.textMuted }}>Unit</span>
+                <select
+                  value={waterSettings.unit}
+                  onChange={(e) => setWaterSettings((s) => ({ ...s, unit: e.target.value as 'ml' | 'oz' }))}
+                  className="sunny-input w-full rounded-lg px-2 py-1 text-xs"
+                >
+                  <option value="ml">ml</option>
+                  <option value="oz">oz</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span style={{ color: theme.textMuted }}>Daily goal (pours)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={waterSettings.dailyGoal}
+                  onChange={(e) => {
+                    const g = Math.max(1, Math.min(30, Number(e.target.value) || 8));
+                    setWaterSettings((s) => ({ ...s, dailyGoal: g }));
+                    updateSettings({ waterGoal: g });
+                  }}
+                  className="sunny-input w-full rounded-lg px-2 py-1 text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span style={{ color: theme.textMuted }}>Bottle style</span>
+                <select
+                  value={waterSettings.style}
+                  onChange={(e) => setWaterSettings((s) => ({ ...s, style: e.target.value as WaterBottleSettings['style'] }))}
+                  className="sunny-input w-full rounded-lg px-2 py-1 text-xs"
+                >
+                  <option value="classic">Classic</option>
+                  <option value="slim">Slim</option>
+                  <option value="flask">Wide flask</option>
+                </select>
+              </label>
+            </div>
+          )}
+
+          {/* Interactive Water Bottle (reacts visually to style, size, unit & goal) */}
           <button
             type="button"
             onClick={handleDrinkBottle}
@@ -558,174 +817,291 @@ export function HealthPage({ theme }: HealthPageProps) {
             aria-label="Tap bottle to drink one glass of water"
           >
             <span className="mb-2 px-3 py-1 rounded-full text-[11.5px] font-medium bg-[#0e74c8] text-white clay-pill">
-              {waterLeft > 0 ? 'Tap to pour +250 ml' : 'Hydrated!'}
+              {waterLeft > 0 ? `Tap to pour +${pourAmount} ${waterSettings.unit}` : 'Hydrated!'}
             </span>
-            <svg
-              key={bottleShakeTick}
-              viewBox="0 0 130 220"
-              className={`w-[124px] h-[208px] transition-transform group-hover:scale-[1.03] group-active:scale-95 ${bottleShaking ? 'animate-bottle-shake' : ''}`}
-            >
-              <defs>
-                <clipPath id="bottle-clip">
-                  <rect x="20" y="42" width="90" height="168" rx="22" />
-                </clipPath>
-                <linearGradient id="bottle-water" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="#72c7ff" />
-                  <stop offset="55%" stopColor="#3b94f6" />
-                  <stop offset="100%" stopColor="#1e56cc" />
-                </linearGradient>
-              </defs>
-              {/* Cap */}
-              <rect x="40" y="6" width="50" height="22" rx="6" fill="#2563eb" />
-              <rect x="34" y="28" width="62" height="14" rx="5" fill="#93c5fd" />
-              {/* Bottle shell */}
-              <rect
-                x="20"
-                y="42"
-                width="90"
-                height="168"
-                rx="22"
-                fill={theme.isDark ? 'rgba(255,255,255,0.06)' : '#f5f9ff'}
-                stroke={theme.isDark ? 'rgba(147,197,253,0.45)' : '#c7d5e8'}
-                strokeWidth="3.5"
-              />
-              {/* Water fill */}
-              <g clipPath="url(#bottle-clip)">
-                <rect
-                  x="16"
-                  y={208 - (waterPct / 100) * 158}
-                  width="98"
-                  height="180"
-                  fill="url(#bottle-water)"
-                  style={{ transition: 'y 420ms cubic-bezier(0.22, 1, 0.36, 1)' }}
-                />
-                {/* Soft liquid meniscus wave */}
-                <path
-                  d={`M 16 ${208 - (waterPct / 100) * 158} Q 45 ${202 - (waterPct / 100) * 158} 65 ${208 - (waterPct / 100) * 158} T 114 ${208 - (waterPct / 100) * 158} L 114 220 L 16 220 Z`}
-                  fill="#a6dbff"
-                  opacity="0.38"
-                  style={{ transition: 'd 420ms ease' }}
-                />
-                {/* Rising animated bubbles on pour */}
-                {bottleShakeTick > 0 && waterPct > 0 && (
-                  <g>
-                    <circle cx="48" cy={196 - (waterPct / 100) * 90} r="4" fill="#ffffff" opacity="0.65" className="animate-bob" style={{ animationDuration: '0.9s' }} />
-                    <circle cx="76" cy={186 - (waterPct / 100) * 60} r="5.5" fill="#ffffff" opacity="0.55" className="animate-bob" style={{ animationDuration: '1.1s' }} />
-                    <circle cx="62" cy={198 - (waterPct / 100) * 110} r="3" fill="#ffffff" opacity="0.7" className="animate-bob" style={{ animationDuration: '0.75s' }} />
-                  </g>
-                )}
-                {/* Glass graduation lines */}
-                {Array.from({ length: waterGoal - 1 }, (_, idx) => {
-                  const y = 208 - ((idx + 1) / waterGoal) * 158;
-                  return (
-                    <line
-                      key={idx}
-                      x1="28"
-                      y1={y}
-                      x2="42"
-                      y2={y}
-                      stroke="rgba(255,255,255,0.65)"
-                      strokeWidth="1.5"
+            {(() => {
+              const isSlim = waterSettings.style === 'slim';
+              const isFlask = waterSettings.style === 'flask';
+              const bx = isSlim ? 32 : isFlask ? 10 : 20;
+              const bw = isSlim ? 66 : isFlask ? 110 : 90;
+              const brx = isSlim ? 26 : isFlask ? 36 : 22;
+              const by = isFlask ? 56 : 42;
+              const bh = isFlask ? 154 : 168;
+              const fillTop = by + bh - (waterPct / 100) * (bh - 8);
+              const capColor = isSlim ? '#0ea5e9' : isFlask ? '#0f766e' : '#2563eb';
+              const neckColor = isSlim ? '#bae6fd' : isFlask ? '#99f6e4' : '#93c5fd';
+              const gradTop = isSlim ? '#67e8f9' : isFlask ? '#5eead4' : '#72c7ff';
+              const gradMid = isSlim ? '#06b6d4' : isFlask ? '#14b8a6' : '#3b94f6';
+              const gradBot = isSlim ? '#0e7490' : isFlask ? '#0f766e' : '#1e56cc';
+              const capW = isSlim ? 36 : isFlask ? 46 : 50;
+              const capX = 65 - capW / 2;
+              return (
+                <svg
+                  key={`${bottleShakeTick}-${waterSettings.style}`}
+                  viewBox="0 0 130 220"
+                  className={`w-[124px] h-[208px] transition-transform group-hover:scale-[1.03] group-active:scale-95 ${bottleShaking ? 'animate-bottle-shake' : ''}`}
+                >
+                  <defs>
+                    <clipPath id={`bottle-clip-${waterSettings.style}`}>
+                      <rect x={bx} y={by} width={bw} height={bh} rx={brx} />
+                    </clipPath>
+                    <linearGradient id={`bottle-water-${waterSettings.style}`} x1="0%" y1="0%" x2="0%" y2="100%">
+                      <stop offset="0%" stopColor={gradTop} />
+                      <stop offset="55%" stopColor={gradMid} />
+                      <stop offset="100%" stopColor={gradBot} />
+                    </linearGradient>
+                  </defs>
+                  {/* Cap & Neck */}
+                  <rect x={capX} y={isFlask ? 16 : 6} width={capW} height={isFlask ? 22 : 22} rx="6" fill={capColor} />
+                  <rect x={capX - 6} y={isFlask ? 38 : 28} width={capW + 12} height={isFlask ? 18 : 14} rx="5" fill={neckColor} />
+                  {/* Bottle shell */}
+                  <rect
+                    x={bx}
+                    y={by}
+                    width={bw}
+                    height={bh}
+                    rx={brx}
+                    fill={theme.isDark ? 'rgba(255,255,255,0.06)' : '#f5f9ff'}
+                    stroke={theme.isDark ? 'rgba(147,197,253,0.45)' : isFlask ? '#99d5cf' : '#c7d5e8'}
+                    strokeWidth="3.5"
+                  />
+                  {/* Water fill */}
+                  <g clipPath={`url(#bottle-clip-${waterSettings.style})`}>
+                    <rect
+                      x={bx - 4}
+                      y={fillTop}
+                      width={bw + 8}
+                      height={bh + 12}
+                      fill={`url(#bottle-water-${waterSettings.style})`}
+                      style={{ transition: 'y 420ms cubic-bezier(0.22, 1, 0.36, 1)' }}
                     />
-                  );
-                })}
-              </g>
-              {/* Crisp ml badge centered on bottle */}
-              <g transform="translate(65, 132)">
-                <rect x="-32" y="-16" width="64" height="32" rx="10" fill="rgba(255,255,255,0.88)" />
-                <text x="0" y="-1" textAnchor="middle" className="text-[12px] font-bold tabular-nums" fill="#0f172a">
-                  {waterMl} ml
-                </text>
-                <text x="0" y="11" textAnchor="middle" className="text-[8.5px] font-medium tabular-nums" fill="#475569">
-                  {waterPct}% full
-                </text>
-              </g>
-              {/* Glass reflection */}
-              <rect x="30" y="54" width="8" height="140" rx="4" fill="#ffffff" opacity="0.28" />
-            </svg>
+                    <path
+                      d={`M ${bx - 4} ${fillTop} Q 45 ${fillTop - 6} 65 ${fillTop} T ${bx + bw + 4} ${fillTop} L ${bx + bw + 4} 220 L ${bx - 4} 220 Z`}
+                      fill="#ffffff"
+                      opacity="0.32"
+                    />
+                    {bottleShakeTick > 0 && waterPct > 0 && (
+                      <g>
+                        <circle cx={65 - 12} cy={fillTop + 34} r="4" fill="#ffffff" opacity="0.65" className="animate-bob" style={{ animationDuration: '0.9s' }} />
+                        <circle cx={65 + 10} cy={fillTop + 52} r="5" fill="#ffffff" opacity="0.55" className="animate-bob" style={{ animationDuration: '1.1s' }} />
+                        <circle cx={65} cy={fillTop + 22} r="3" fill="#ffffff" opacity="0.7" className="animate-bob" style={{ animationDuration: '0.75s' }} />
+                      </g>
+                    )}
+                    {/* Graduation lines matching dailyGoal */}
+                    {Array.from({ length: Math.min(18, Math.max(0, waterGoal - 1)) }, (_, idx) => {
+                      const totalTicks = Math.min(18, waterGoal);
+                      const y = by + bh - ((idx + 1) / totalTicks) * (bh - 10);
+                      return (
+                        <line
+                          key={idx}
+                          x1={bx + 7}
+                          y1={y}
+                          x2={bx + 20}
+                          y2={y}
+                          stroke="rgba(255,255,255,0.72)"
+                          strokeWidth="1.5"
+                        />
+                      );
+                    })}
+                  </g>
+                  {/* Crisp volume badge centered on bottle */}
+                  <g transform={`translate(65, ${isFlask ? 138 : 132})`}>
+                    <rect x="-36" y="-17" width="72" height="34" rx="10" fill="rgba(255,255,255,0.9)" />
+                    <text x="0" y="-1" textAnchor="middle" className="text-[11px] font-bold tabular-nums" fill="#0f172a">
+                      {waterVolume} {waterSettings.unit}
+                    </text>
+                    <text x="0" y="11" textAnchor="middle" className="text-[8px] font-medium tabular-nums" fill="#475569">
+                      {waterPct}% · {waterSettings.style}
+                    </text>
+                  </g>
+                  {/* Glass reflection */}
+                  <rect x={bx + 9} y={by + 12} width="7" height={bh - 28} rx="4" fill="#ffffff" opacity="0.28" />
+                </svg>
+              );
+            })()}
           </button>
         </section>
 
         {/* Gym Workout Card + THIS WEEK Muscle Map */}
-        <section className="lg:col-span-8 grolan-card p-5 sm:p-6 flex flex-col gap-4">
+        <section id="gym-section" className="lg:col-span-8 grolan-card p-5 sm:p-6 flex flex-col gap-4 scroll-mt-20">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-[18px] font-normal flex items-center gap-1.5" style={{ color: theme.textPrimary }}>
                 <Dumbbell className="w-4 h-4 text-rose-500" />
-                Gym
+                Gym &amp; Workouts
               </h2>
               <p className="text-[12px] mt-0.5 tabular-nums" style={{ color: theme.textMuted }}>
-                Full body + core · {completedSetsCount} of {TOTAL_SETS} sets
+                {exercises.length === 0 ? 'Add your first custom exercise' : `${exercises.length} exercises · ${completedSetsCount} of ${totalSets} sets done`}
               </p>
             </div>
-            <span
-              className="px-3 py-1.5 rounded-full text-[11.5px] font-medium tabular-nums"
-              style={{
-                background: restSeconds > 0 ? '#ffe029' : theme.isDark ? 'rgba(255,255,255,0.1)' : '#f2f4f8',
-                color: restSeconds > 0 ? '#18181b' : theme.textSecondary,
-              }}
-            >
-              {restSeconds > 0 ? `Rest: ${restSeconds}s left` : '60 s rest after each set'}
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setExFormOpen((v) => !v)}
+                className="px-3 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1 cursor-pointer bg-[#18181b] text-white"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add exercise
+              </button>
+              <span
+                className="px-3 py-1.5 rounded-full text-[11.5px] font-medium tabular-nums"
+                style={{
+                  background: restSeconds > 0 ? '#ffe029' : theme.isDark ? 'rgba(255,255,255,0.1)' : '#f2f4f8',
+                  color: restSeconds > 0 ? '#18181b' : theme.textSecondary,
+                }}
+              >
+                {restSeconds > 0 ? `Rest: ${restSeconds}s left` : '60 s rest after set'}
+              </span>
+            </div>
           </div>
+
+          {exFormOpen && (
+            <div
+              className="p-3.5 rounded-2xl space-y-2.5 text-[12px]"
+              style={{ background: theme.isDark ? 'rgba(255,255,255,0.05)' : '#f6f7fb' }}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={exName}
+                  onChange={(e) => setExName(e.target.value)}
+                  placeholder="Exercise name (e.g. Push-ups)"
+                  className="sunny-input rounded-xl px-3 py-2 text-xs sm:col-span-2"
+                />
+                <select
+                  value={exType}
+                  onChange={(e) => setExType(e.target.value as ExerciseDef['type'])}
+                  className="sunny-input rounded-xl px-3 py-2 text-xs"
+                >
+                  <option value="strength">Strength</option>
+                  <option value="cardio">Cardio</option>
+                  <option value="mobility">Mobility</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <input type="number" min={1} max={10} value={exSets} onChange={(e) => setExSets(e.target.value)} placeholder="Sets" className="sunny-input rounded-xl px-3 py-1.5 text-xs" />
+                <input type="text" value={exReps} onChange={(e) => setExReps(e.target.value)} placeholder="Reps" className="sunny-input rounded-xl px-3 py-1.5 text-xs" />
+                <input type="text" value={exWeight} onChange={(e) => setExWeight(e.target.value)} placeholder="Weight (optional)" className="sunny-input rounded-xl px-3 py-1.5 text-xs" />
+                <input type="text" value={exDuration} onChange={(e) => setExDuration(e.target.value)} placeholder="Min (optional)" className="sunny-input rounded-xl px-3 py-1.5 text-xs" />
+              </div>
+              <input type="text" value={exNotes} onChange={(e) => setExNotes(e.target.value)} placeholder="Notes (optional)" className="sunny-input w-full rounded-xl px-3 py-1.5 text-xs" />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {MUSCLE_OPTIONS.map((m) => {
+                    const active = exMuscles.includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          setExMuscles((prev) =>
+                            prev.includes(m.id) ? prev.filter((x) => x !== m.id) : [...prev, m.id]
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer"
+                        style={
+                          active
+                            ? { background: '#18181b', color: '#fff' }
+                            : { background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#e5e7eb', color: theme.textSecondary }
+                        }
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={() => setExFormOpen(false)} className="px-3 py-1.5 rounded-full text-xs cursor-pointer" style={{ color: theme.textMuted }}>
+                    Cancel
+                  </button>
+                  <button type="button" onClick={handleAddExercise} className="px-4 py-1.5 rounded-full text-xs font-medium bg-rose-600 text-white cursor-pointer">
+                    Save exercise
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Red progress bar */}
           <div className="h-2 rounded-full overflow-hidden" style={{ background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f1f3f8' }}>
             <div
               className="h-full rounded-full bg-[#e04040] transition-all duration-300"
-              style={{ width: `${Math.round((completedSetsCount / TOTAL_SETS) * 100)}%` }}
+              style={{ width: `${totalSets > 0 ? Math.round((completedSetsCount / totalSets) * 100) : 0}%` }}
             />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch flex-1">
             {/* Exercises list */}
             <div className="md:col-span-8 divide-y" style={{ borderColor: theme.subtleBorder }}>
-              {EXERCISES.map((ex, idx) => {
-                const allDone = Array.from({ length: ex.sets }, (_, s) => doneSets[`${ex.id}-${s + 1}`]).every(Boolean);
-                return (
-                  <div key={ex.id} className="py-3 flex items-center gap-3" style={{ borderColor: theme.subtleBorder }}>
-                    <span
-                      className="w-8 h-8 rounded-xl flex items-center justify-center text-[12px] font-semibold shrink-0"
-                      style={{ background: ex.badgeBg, color: ex.badgeText }}
-                    >
-                      {allDone ? <Check className="w-4 h-4 stroke-[2.5]" /> : idx + 1}
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <p className={`text-[14px] font-medium truncate ${allDone ? 'line-through opacity-55' : ''}`} style={{ color: theme.textPrimary }}>
-                        {ex.name}
-                      </p>
-                      <p className="text-[11.5px] truncate" style={{ color: theme.textMuted }}>
-                        {ex.meta}
-                      </p>
+              {exercises.length === 0 ? (
+                <div className="py-10 text-center space-y-2">
+                  <p className="text-[13.5px]" style={{ color: theme.textMuted }}>
+                    No exercises added yet.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setExFormOpen(true)}
+                    className="px-4 py-1.5 rounded-full text-xs font-medium bg-[#18181b] text-white cursor-pointer"
+                  >
+                    + Create your first exercise
+                  </button>
+                </div>
+              ) : (
+                exercises.map((ex, idx) => {
+                  const allDone = Array.from({ length: ex.sets }, (_, s) => doneSets[`${ex.id}-${s + 1}`]).every(Boolean);
+                  return (
+                    <div key={ex.id} className="py-3 flex items-center gap-3 group" style={{ borderColor: theme.subtleBorder }}>
+                      <span
+                        className="w-8 h-8 rounded-xl flex items-center justify-center text-[12px] font-semibold shrink-0"
+                        style={{ background: ex.badgeBg, color: ex.badgeText }}
+                      >
+                        {allDone ? <Check className="w-4 h-4 stroke-[2.5]" /> : idx + 1}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <p className={`text-[14px] font-medium truncate ${allDone ? 'line-through opacity-55' : ''}`} style={{ color: theme.textPrimary }}>
+                          {ex.name}
+                        </p>
+                        <p className="text-[11.5px] truncate" style={{ color: theme.textMuted }}>
+                          {ex.meta}{ex.notes ? ` · ${ex.notes}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {Array.from({ length: ex.sets }, (_, s) => {
+                          const setNum = s + 1;
+                          const active = Boolean(doneSets[`${ex.id}-${setNum}`]);
+                          return (
+                            <button
+                              key={setNum}
+                              type="button"
+                              onClick={() => toggleSet(ex.id, setNum)}
+                              aria-label={`${ex.name} set ${setNum}`}
+                              className="w-7 h-7 rounded-full text-[11.5px] font-medium flex items-center justify-center cursor-pointer transition-all hover:scale-105"
+                              style={
+                                active
+                                  ? { background: '#d63333', color: '#ffffff' }
+                                  : {
+                                      border: `1.5px solid ${theme.isDark ? 'rgba(255,255,255,0.22)' : '#cfd4df'}`,
+                                      color: theme.textSecondary,
+                                    }
+                              }
+                            >
+                              {active ? <Check className="w-3.5 h-3.5 stroke-[2.8]" /> : setNum}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteExercise(ex.id)}
+                          aria-label={`Remove ${ex.name}`}
+                          className="p-1 text-rose-500 opacity-60 hover:opacity-100 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {Array.from({ length: ex.sets }, (_, s) => {
-                        const setNum = s + 1;
-                        const active = Boolean(doneSets[`${ex.id}-${setNum}`]);
-                        return (
-                          <button
-                            key={setNum}
-                            type="button"
-                            onClick={() => toggleSet(ex.id, setNum)}
-                            aria-label={`${ex.name} set ${setNum}`}
-                            className="w-7 h-7 rounded-full text-[11.5px] font-medium flex items-center justify-center cursor-pointer transition-all hover:scale-105"
-                            style={
-                              active
-                                ? { background: idx === 1 ? '#926500' : '#d63333', color: '#ffffff' }
-                                : {
-                                    border: `1.5px solid ${theme.isDark ? 'rgba(255,255,255,0.22)' : '#cfd4df'}`,
-                                    color: theme.textSecondary,
-                                  }
-                            }
-                          >
-                            {active ? <Check className="w-3.5 h-3.5 stroke-[2.8]" /> : setNum}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
 
             {/* THIS WEEK Body Muscle Map */}
@@ -771,7 +1147,7 @@ export function HealthPage({ theme }: HealthPageProps) {
       {/* ================================================================= */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Steps Walking Trail & 7-day Bars */}
-        <section className="lg:col-span-6 grolan-card p-5 sm:p-6 flex flex-col gap-4">
+        <section id="steps-section" className="lg:col-span-6 grolan-card p-5 sm:p-6 flex flex-col gap-4 scroll-mt-20">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-[18px] font-normal flex items-center gap-1.5" style={{ color: theme.textPrimary }}>
@@ -905,7 +1281,7 @@ export function HealthPage({ theme }: HealthPageProps) {
         </section>
 
         {/* Sleep Arch Dial & Dark Constellation Chart */}
-        <section className="lg:col-span-6 grolan-card p-5 sm:p-6 flex flex-col justify-between gap-4">
+        <section id="sleep-section" className="lg:col-span-6 grolan-card p-5 sm:p-6 flex flex-col justify-between gap-4 scroll-mt-20">
           <div>
             <h2 className="text-[18px] font-normal flex items-center gap-1.5" style={{ color: theme.textPrimary }}>
               <Moon className="w-4 h-4 text-violet-500" />
@@ -1068,210 +1444,282 @@ export function HealthPage({ theme }: HealthPageProps) {
       </div>
 
       {/* ================================================================= */}
-      {/* FOURTH ROW (Screenshot 3): Today's Plate | Weekly Meals & Grocery */}
+      {/* FOURTH ROW: Dedicated Habits Hub (Checkbox/Switch/Button/Numeric) */}
       {/* ================================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        {/* Today's Plate 4-Quadrant Interactive Card */}
-        <section className="lg:col-span-4 grolan-card p-5 sm:p-6 flex flex-col justify-between gap-4">
+      <section id="habits-section" className="grolan-card p-5 sm:p-6 space-y-4 scroll-mt-20">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-[18px] font-normal flex items-center gap-1.5" style={{ color: theme.textPrimary }}>
-              <Utensils className="w-4 h-4 text-amber-600" />
-              Today’s plate
+            <h2 className="text-[19px] font-normal flex items-center gap-2" style={{ color: theme.textPrimary }}>
+              <Sparkles className="w-4.5 h-4.5 text-emerald-600" />
+              Habits Hub
             </h2>
-            <p className="text-[12px] mt-0.5 tabular-nums" style={{ color: theme.textMuted }}>
-              {totalPortions} of 9 portions · tap the plate to add one
+            <p className="text-[12px] mt-0.5" style={{ color: theme.textMuted }}>
+              Track habits your way — checkbox, switch, tap button, or numeric counter. Syncs with your Dashboard.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => setNewHabitOpen((v) => !v)}
+            className="px-4 py-2 rounded-full text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer bg-[#18181b] text-white"
+          >
+            {newHabitOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            {newHabitOpen ? 'Close' : 'New habit'}
+          </button>
+        </div>
 
-          <div className="flex items-center justify-center my-1">
-            <svg viewBox="0 0 220 220" className="w-[196px] h-[196px]">
-              {/* Plate outer rim */}
-              <circle cx="110" cy="110" r="102" fill="#ffffff" stroke="#e5e9f0" strokeWidth="2.5" />
-
-              {PLATE_GROUPS.map((g, idx) => {
-                // Quadrants: veg (top-right), protein (bottom-right), grains (bottom-left), fruit (top-left)
-                const angles = [
-                  [-90, 0],
-                  [0, 90],
-                  [90, 180],
-                  [180, 270],
-                ][idx];
-                const a0 = (angles[0] * Math.PI) / 180;
-                const a1 = (angles[1] * Math.PI) / 180;
-                const outerR = 86;
-                const ratio = Math.min(1, plateCounts[g.key] / g.goal);
-                const innerR = 24 + ratio * (outerR - 24);
-                const makeWedge = (r: number) => {
-                  const x0 = 110 + Math.cos(a0) * r;
-                  const y0 = 110 + Math.sin(a0) * r;
-                  const x1 = 110 + Math.cos(a1) * r;
-                  const y1 = 110 + Math.sin(a1) * r;
-                  return `M 110 110 L ${x0} ${y0} A ${r} ${r} 0 0 1 ${x1} ${y1} Z`;
-                };
-                return (
-                  <g
-                    key={g.key}
-                    onClick={() => bumpPlate(g.key, g.goal)}
-                    className="cursor-pointer transition-opacity hover:opacity-90"
-                  >
-                    <path d={makeWedge(outerR)} fill={g.soft} stroke="#ffffff" strokeWidth="4" />
-                    {ratio > 0 && (
-                      <path
-                        d={makeWedge(innerR)}
-                        fill={g.color}
-                        stroke="#ffffff"
-                        strokeWidth="4"
-                        opacity="0.92"
-                      />
-                    )}
-                  </g>
-                );
-              })}
-
-              {/* Center percentage circle */}
-              <circle cx="110" cy="110" r="24" fill="#ffffff" />
-              <text x="110" y="115" textAnchor="middle" className="text-[13px] font-semibold tabular-nums" fill="#18181b">
-                {platePct}%
-              </text>
-            </svg>
-          </div>
-
-          <div className="space-y-2.5">
-            {PLATE_GROUPS.map((g) => {
-              const count = plateCounts[g.key];
-              const pct = Math.min(100, (count / g.goal) * 100);
-              return (
-                <button
-                  key={g.key}
-                  type="button"
-                  onClick={() => bumpPlate(g.key, g.goal)}
-                  className="w-full text-left cursor-pointer"
-                >
-                  <div className="flex items-center justify-between text-[12.5px] mb-1">
-                    <span className="flex items-center gap-2 font-medium" style={{ color: theme.textPrimary }}>
-                      <span className="w-2.5 h-2.5 rounded-full" style={{ background: g.color }} />
-                      {g.label}
-                    </span>
-                    <span className="tabular-nums text-[12px]" style={{ color: theme.textMuted }}>
-                      {count}/{g.goal}
-                    </span>
-                  </div>
-                  <div className="h-2 rounded-full overflow-hidden" style={{ background: g.soft }}>
-                    <div
-                      className="h-full rounded-full transition-all duration-300"
-                      style={{ width: `${pct}%`, background: g.color }}
-                    />
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* This week's meals & shared grocery list */}
-        <section className="lg:col-span-8 grolan-card p-5 sm:p-6 flex flex-col gap-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 className="text-[18px] font-normal flex items-center gap-1.5" style={{ color: theme.textPrimary }}>
-                <ShoppingBasket className="w-4 h-4 text-emerald-600" />
-                This week’s meals
-              </h2>
-              <p className="text-[12px] mt-0.5" style={{ color: theme.textMuted }}>
-                Tap a meal to add it to the list
-              </p>
-            </div>
-            <span
-              className="px-3 py-1 rounded-full text-[11.5px] font-medium tabular-nums"
-              style={{
-                background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f2f4f8',
-                color: theme.textSecondary,
-              }}
-            >
-              {groceryCount}/{DEFAULT_GROCERY.length} in basket
-            </span>
-          </div>
-
-          {/* Horizontal row of meal day tiles */}
-          <div className="flex gap-2.5 overflow-x-auto pb-1">
-            {WEEKLY_MEALS.map((meal) => (
-              <button
-                key={meal.day}
-                type="button"
-                onClick={() => handleMealClick(meal.name, meal.items)}
-                className="min-w-[116px] rounded-2xl p-3 text-left shrink-0 cursor-pointer transition-transform hover:-translate-y-0.5"
-                style={{
-                  background: theme.isDark ? 'rgba(255,255,255,0.08)' : meal.bg,
-                  color: theme.isDark ? '#f8fafc' : '#18181b',
-                }}
+        {newHabitOpen && (
+          <div
+            className="p-4 rounded-2xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end"
+            style={{ background: theme.isDark ? 'rgba(255,255,255,0.06)' : '#f4f6fa' }}
+          >
+            <label className="lg:col-span-2 space-y-1 text-[11.5px]">
+              <span style={{ color: theme.textMuted }}>Habit name</span>
+              <input
+                type="text"
+                value={habitTitle}
+                onChange={(e) => setHabitTitle(e.target.value)}
+                placeholder="e.g. Morning stretch, Read 20 min"
+                className="sunny-input w-full rounded-xl px-3 py-2 text-xs"
+              />
+            </label>
+            <label className="space-y-1 text-[11.5px]">
+              <span style={{ color: theme.textMuted }}>Frequency</span>
+              <select
+                value={habitFreq}
+                onChange={(e) => setHabitFreq(e.target.value as HabitFrequency)}
+                className="sunny-input w-full rounded-xl px-3 py-2 text-xs"
               >
-                <p className="text-[10.5px] font-semibold tracking-wider opacity-70">{meal.day}</p>
-                <p className="text-[13px] font-medium leading-snug mt-1">{meal.name}</p>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+              </select>
+            </label>
+            <label className="space-y-1 text-[11.5px]">
+              <span style={{ color: theme.textMuted }}>Tracking style</span>
+              <select
+                value={habitMode}
+                onChange={(e) => setHabitMode(e.target.value as HabitTrackMode)}
+                className="sunny-input w-full rounded-xl px-3 py-2 text-xs"
+              >
+                <option value="checkbox">Checkbox</option>
+                <option value="switch">Toggle switch</option>
+                <option value="button">Tap button</option>
+                <option value="numeric">Numeric counter</option>
+              </select>
+            </label>
+            <div className="flex gap-1.5">
+              <label className="space-y-1 text-[11.5px] w-16">
+                <span style={{ color: theme.textMuted }}>Goal</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={habitTarget}
+                  onChange={(e) => setHabitTarget(e.target.value)}
+                  className="sunny-input w-full rounded-xl px-2 py-2 text-xs"
+                />
+              </label>
+              <label className="space-y-1 text-[11.5px] flex-1">
+                <span style={{ color: theme.textMuted }}>Unit</span>
+                <input
+                  type="text"
+                  value={habitUnit}
+                  onChange={(e) => setHabitUnit(e.target.value)}
+                  placeholder="min"
+                  className="sunny-input w-full rounded-xl px-2 py-2 text-xs"
+                />
+              </label>
+            </div>
+            <div className="flex items-center gap-2 justify-between">
+              <div className="flex items-center gap-1">
+                {HABIT_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setHabitColor(c)}
+                    className={`w-5 h-5 rounded-full cursor-pointer transition-transform ${habitColor === c ? 'scale-125 ring-2 ring-offset-1 ring-black/30' : ''}`}
+                    style={{ background: c }}
+                    aria-label={`Pick color ${c}`}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleCreateHabit}
+                className="px-4 py-2 rounded-xl text-xs font-medium bg-emerald-600 text-white cursor-pointer"
+              >
+                Save
               </button>
-            ))}
+            </div>
           </div>
+        )}
 
-          <p className="text-[11px] font-medium tracking-[0.1em] uppercase pt-1" style={{ color: theme.textMuted }}>
-            Grocery list · made from the plan · shared with family
-          </p>
-
-          {/* 2-Column Grocery Checklist */}
-          <div className="grid grid-cols-2 gap-x-8 gap-y-2.5">
-            {DEFAULT_GROCERY.map((item) => {
-              const checked = Boolean(checkedGrocery[item]);
+        {data.habits.length === 0 ? (
+          <div className="py-10 text-center space-y-2 rounded-2xl border border-dashed" style={{ borderColor: theme.subtleBorder }}>
+            <p className="text-[13.5px]" style={{ color: theme.textMuted }}>
+              No habits created yet. Add habits here and choose how you prefer to log each one.
+            </p>
+            <button
+              type="button"
+              onClick={() => setNewHabitOpen(true)}
+              className="px-4 py-1.5 rounded-full text-xs font-medium bg-[#18181b] text-white cursor-pointer"
+            >
+              + Add your first habit
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {data.habits.map((h) => {
+              const meta = getMetaFor(h.id);
+              const done = h.completedDates.includes(todayKey);
+              const skipped = meta.skippedDates.includes(todayKey);
+              const numCount = meta.countsByDate[todayKey] || 0;
+              const streak = computeHabitStreak(h.completedDates, meta.skippedDates);
               return (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() =>
-                    setCheckedGrocery((prev) => ({ ...prev, [item]: !prev[item] }))
-                  }
-                  className="flex items-center gap-2.5 text-left cursor-pointer group"
-                >
-                  <span
-                    className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors"
-                    style={
-                      checked
-                        ? { background: '#18181b', color: '#ffffff' }
-                        : { border: `1.5px solid ${theme.isDark ? 'rgba(255,255,255,0.28)' : '#cbd5e1'}` }
-                    }
-                  >
-                    {checked && <Check className="w-3 h-3 stroke-[3]" />}
-                  </span>
-                  <span
-                    className={`text-[13.5px] ${checked ? 'line-through opacity-45' : ''}`}
-                    style={{ color: theme.textPrimary }}
-                  >
-                    {item}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Synced extra items from Family shopping list */}
-          {familyShopping.length > 0 && (
-            <div className="pt-3 border-t flex flex-wrap gap-2" style={{ borderColor: theme.subtleBorder }}>
-              {familyShopping.map((ft) => (
-                <button
-                  key={ft.id}
-                  type="button"
-                  onClick={() => toggleFamilyTask(ft.id)}
-                  className={`px-3 py-1 rounded-full text-[12px] flex items-center gap-1.5 cursor-pointer ${
-                    ft.completed ? 'line-through opacity-50' : ''
-                  }`}
+                <div
+                  key={h.id}
+                  className="rounded-2xl p-4 flex flex-col justify-between gap-3 border"
                   style={{
-                    background: theme.isDark ? 'rgba(255,255,255,0.08)' : '#f2f4f8',
-                    color: theme.textPrimary,
+                    background: theme.isDark ? 'rgba(255,255,255,0.04)' : '#fafbfd',
+                    borderColor: done ? h.color : theme.subtleBorder,
                   }}
                 >
-                  <Check className={`w-3 h-3 ${ft.completed ? 'text-emerald-600' : 'opacity-30'}`} />
-                  {ft.title}
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-3 h-3 rounded-full shrink-0" style={{ background: h.color }} />
+                      <div className="min-w-0">
+                        <p className={`text-[14px] font-medium truncate ${done ? 'line-through opacity-60' : ''}`} style={{ color: theme.textPrimary }}>
+                          {h.title}
+                        </p>
+                        <p className="text-[11px] flex items-center gap-1.5" style={{ color: theme.textMuted }}>
+                          <span className="capitalize">{meta.frequency}</span>
+                          <span>·</span>
+                          <span>{h.target} {h.unit}</span>
+                          {streak > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-amber-600 font-medium">
+                              <Flame className="w-3 h-3" /> {streak}d
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteHabit(h.id)}
+                      className="text-rose-500 p-1 opacity-60 hover:opacity-100 cursor-pointer"
+                      aria-label={`Delete habit ${h.title}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Interactive control based on user-selected tracking mode */}
+                  <div className="flex items-center justify-between gap-2">
+                    {meta.mode === 'checkbox' && (
+                      <button
+                        type="button"
+                        onClick={() => toggleHabitDate(h.id, todayKey)}
+                        className="flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
+                        style={
+                          done
+                            ? { background: h.color, color: '#fff' }
+                            : { background: theme.isDark ? 'rgba(255,255,255,0.08)' : '#e9edf4', color: theme.textPrimary }
+                        }
+                      >
+                        <span className="w-4 h-4 rounded border flex items-center justify-center" style={{ borderColor: done ? '#fff' : theme.textMuted }}>
+                          {done && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                        {done ? 'Done today' : skipped ? 'Skipped' : 'Check off'}
+                      </button>
+                    )}
+
+                    {meta.mode === 'switch' && (
+                      <button
+                        type="button"
+                        onClick={() => toggleHabitDate(h.id, todayKey)}
+                        className="flex items-center gap-2 cursor-pointer"
+                        aria-label={`Toggle ${h.title}`}
+                      >
+                        <span
+                          className="w-11 h-6 rounded-full p-0.5 flex items-center transition-colors"
+                          style={{ background: done ? h.color : theme.isDark ? 'rgba(255,255,255,0.18)' : '#cbd5e1' }}
+                        >
+                          <span className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${done ? 'translate-x-5' : 'translate-x-0'}`} />
+                        </span>
+                        <span className="text-xs font-medium" style={{ color: theme.textPrimary }}>
+                          {done ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                    )}
+
+                    {meta.mode === 'button' && (
+                      <button
+                        type="button"
+                        onClick={() => toggleHabitDate(h.id, todayKey)}
+                        className="px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-transform active:scale-95"
+                        style={
+                          done
+                            ? { background: h.color, color: '#fff' }
+                            : { background: '#18181b', color: '#fff' }
+                        }
+                      >
+                        {done ? 'Completed ✓' : 'Complete now'}
+                      </button>
+                    )}
+
+                    {meta.mode === 'numeric' && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => bumpHabitNumeric(h.id, -1, h.target, done)}
+                          className="w-7 h-7 rounded-lg text-sm font-semibold cursor-pointer"
+                          style={{ background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#e5e7eb', color: theme.textPrimary }}
+                        >
+                          −
+                        </button>
+                        <span className="text-xs font-semibold tabular-nums min-w-[44px] text-center" style={{ color: theme.textPrimary }}>
+                          {numCount}/{h.target}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => bumpHabitNumeric(h.id, 1, h.target, done)}
+                          className="w-7 h-7 rounded-lg text-sm font-semibold text-white cursor-pointer"
+                          style={{ background: h.color }}
+                        >
+                          +
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-1">
+                      <select
+                        value={meta.mode}
+                        onChange={(e) => updateHabitMode(h.id, e.target.value as HabitTrackMode)}
+                        className="rounded-lg px-1.5 py-1 text-[10.5px] bg-transparent border cursor-pointer"
+                        style={{ borderColor: theme.subtleBorder, color: theme.textMuted }}
+                        title="Change tracking style"
+                      >
+                        <option value="checkbox">Box</option>
+                        <option value="switch">Switch</option>
+                        <option value="button">Button</option>
+                        <option value="numeric">Count</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => toggleSkipHabit(h.id)}
+                        className={`p-1.5 rounded-lg cursor-pointer ${skipped ? 'bg-amber-100 text-amber-700' : ''}`}
+                        style={!skipped ? { color: theme.textMuted } : undefined}
+                        title={skipped ? 'Undo skip day' : 'Skip today (keeps streak)'}
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

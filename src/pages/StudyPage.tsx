@@ -1,8 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Award, Cloud, Coffee, Minus, Pause, Play, Plus, RotateCcw, Search, Sparkles, Sprout, Ticket, Timer, X } from 'lucide-react';
+import {
+  Award,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
+  Coffee,
+  Gift,
+  Lock,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Sprout,
+  Ticket,
+  Timer,
+  X,
+} from 'lucide-react';
 import { useAvatar } from '../context/AvatarContext';
 import { usePlanner } from '../context/PlannerContext';
+import { useGlobalTimer } from '../context/TimerContext';
 import { SkyThemeConfig } from '../lib/skyTheme';
 import {
   CatalogPlant,
@@ -14,14 +35,24 @@ import {
   STAGE_LABELS,
 } from '../lib/plantCatalog';
 import {
+  BADGE_CATEGORIES,
+  BadgeCategory,
+  LEVEL_REWARDS,
+  TIER_COLORS,
+} from '../lib/studyBadges';
+import {
   awardStudyXp,
+  claimDailyEarnedPass,
+  claimLevelReward,
   computeBadges,
+  computeLongestStreakFromDates,
   getLevelInfo,
   loadStudyProgress,
   skipRestPass,
   StudyProgressState,
   useRestPass,
 } from '../lib/studyProgress';
+import { BadgeMascotSvg } from '../components/study/BadgeMascotSvg';
 import { toDateKey } from '../lib/dates';
 import { playChime } from '../lib/sound';
 import { launchConfetti } from '../lib/confetti';
@@ -54,10 +85,78 @@ export function StudyPage({ theme }: StudyPageProps) {
   const [selectedDayKey, setSelectedDayKey] = useState<string>(todayKey);
   const [progress, setProgress] = useState<StudyProgressState>(() => loadStudyProgress(todayKey));
   const [relaxModalOpen, setRelaxModalOpen] = useState(false);
+  const [tearAnimating, setTearAnimating] = useState(false);
+  const [usePassCount, setUsePassCount] = useState(1);
+  const [streakModalOpen, setStreakModalOpen] = useState(false);
+  const [rewardsModalOpen, setRewardsModalOpen] = useState(false);
+  const [badgesExpanded, setBadgesExpanded] = useState(false);
+  const [badgeCategory, setBadgeCategory] = useState<'All' | BadgeCategory>('All');
+
+  useEffect(() => {
+    setUsePassCount((prev) => Math.max(1, Math.min(Math.max(1, progress.restPasses), prev)));
+  }, [progress.restPasses]);
+
+  const totalStudyHours = useMemo(
+    () => Object.values(data.studyByDate || {}).reduce((sum, h) => sum + (Number(h) || 0), 0),
+    [data.studyByDate]
+  );
+  const activeDaysCount = useMemo(
+    () => Object.values(data.studyByDate || {}).filter((h) => (Number(h) || 0) > 0).length,
+    [data.studyByDate]
+  );
+  const todayHours = data.studyByDate?.[todayKey] || 0;
+
+  const monthDots = useMemo(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7; // Mon=0
+    const label = now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    const cells: Array<{ key: string; day: number; hours: number; isToday: boolean } | null> = [];
+    for (let i = 0; i < firstWeekday; i++) cells.push(null);
+    for (let day = 1; day <= daysInMonth; day++) {
+      const key = toDateKey(new Date(year, month, day));
+      cells.push({
+        key,
+        day,
+        hours: data.studyByDate[key] || 0,
+        isToday: key === todayKey,
+      });
+    }
+    return { label, cells };
+  }, [data.studyByDate, todayKey]);
 
   const levelInfo = getLevelInfo(progress.xp);
-  const badges = useMemo(() => computeBadges(progress), [progress]);
+  const badges = useMemo(
+    () => computeBadges(progress, { totalStudyHours, activeDaysCount }),
+    [progress, totalStudyHours, activeDaysCount]
+  );
+  const unlockedBadgeCount = useMemo(() => badges.filter((b) => b.unlocked).length, [badges]);
+  const previewBadges = useMemo(() => {
+    const unlocked = badges.filter((b) => b.unlocked);
+    const locked = badges.filter((b) => !b.unlocked);
+    return [...unlocked.slice(0, 6), ...locked].slice(0, 8);
+  }, [badges]);
+  const filteredBadges = useMemo(
+    () => (badgeCategory === 'All' ? badges : badges.filter((b) => b.category === badgeCategory)),
+    [badges, badgeCategory]
+  );
+  const unclaimedRewardsCount = useMemo(
+    () =>
+      LEVEL_REWARDS.filter(
+        (r) => levelInfo.level >= r.level && !progress.claimedLevelRewards.includes(r.level)
+      ).length,
+    [levelInfo.level, progress.claimedLevelRewards]
+  );
+  const nextReward = useMemo(
+    () =>
+      LEVEL_REWARDS.find((r) => levelInfo.level < r.level) ||
+      LEVEL_REWARDS[LEVEL_REWARDS.length - 1],
+    [levelInfo.level]
+  );
   const daysToNextPass = 7 - (progress.streakDays % 7 || 0);
+  const canClaimDailyPass = todayHours >= 1 && progress.earnChallengeDate !== todayKey;
 
   // Per-day planted variety ID (persisted in localStorage)
   const [plantedMap, setPlantedMap] = useState<Record<string, string>>(() => {
@@ -134,47 +233,32 @@ export function StudyPage({ theme }: StudyPageProps) {
     showToast(`Planted ${variety.name} on ${activeDay.short}`);
   };
 
-  // Focus timer (supports custom hours/minutes)
-  const [durationSec, setDurationSec] = useState(25 * 60);
-  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
-  const [running, setRunning] = useState(false);
+  // Focus timer connected to persistent background Global Timer
+  const { timer, startTimer, pauseTimer, resumeTimer, resetTimer, setDuration, onCompleteSubscribe } = useGlobalTimer();
   const [customOpen, setCustomOpen] = useState(false);
   const [customHrs, setCustomHrs] = useState('1');
   const [customMin, setCustomMin] = useState('30');
-  const timerRef = useRef<number | null>(null);
+
+  const durationSec = timer.durationSec;
+  const secondsLeft = timer.remainingSec;
+  const running = timer.running;
 
   useEffect(() => {
-    if (!running) {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-      return;
-    }
-    timerRef.current = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          playChime('complete', data.settings.soundEnabled);
-          launchConfetti(55);
-          const hrsLogged = Math.max(0.25, Math.round((durationSec / 3600) * 4) / 4);
-          adjustStudyHours(todayKey, hrsLogged);
-          const { state: nextProg, earnedPass } = awardStudyXp(35, 'session', todayKey);
-          setProgress(nextProg);
-          triggerReaction('celebrate', earnedPass ? '7-day streak! Earned a Rest Pass!' : 'Session done! +35 XP!');
-          showToast(earnedPass ? `Session complete! +35 XP & +1 Rest Pass!` : `Session complete! +35 XP & +${hrsLogged}h`);
-          return durationSec;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-    };
-  }, [running, durationSec, adjustStudyHours, todayKey, data.settings.soundEnabled, showToast]);
+    const unsub = onCompleteSubscribe(({ durationSec: completedSec }) => {
+      launchConfetti(55);
+      const hrsLogged = Math.max(0.25, Math.round((completedSec / 3600) * 4) / 4);
+      adjustStudyHours(todayKey, hrsLogged);
+      const { state: nextProg, earnedPass } = awardStudyXp(35, 'session', todayKey);
+      setProgress(nextProg);
+      triggerReaction('celebrate', earnedPass ? '7-day streak! Earned a Rest Pass!' : 'Session done! +35 XP!');
+      showToast(earnedPass ? `Session complete! +35 XP & +1 Rest Pass!` : `Session complete! +35 XP & +${hrsLogged}h`);
+    });
+    return unsub;
+  }, [onCompleteSubscribe, adjustStudyHours, todayKey, triggerReaction, showToast]);
 
   const choosePreset = (sec: number) => {
-    setRunning(false);
     setCustomOpen(false);
-    setDurationSec(sec);
-    setSecondsLeft(sec);
+    setDuration(sec, 'Study Garden focus', 'Study', 'study');
   };
 
   const timerPct = 1 - secondsLeft / Math.max(1, durationSec);
@@ -198,23 +282,27 @@ export function StudyPage({ theme }: StudyPageProps) {
           <button
             type="button"
             onClick={() => setRelaxModalOpen(true)}
-            className="clay-tile px-4 py-2.5 text-white min-w-[116px] text-left cursor-pointer"
+            className="clay-tile px-3.5 py-2.5 text-white inline-flex items-center gap-1.5 cursor-pointer"
             style={{ background: 'linear-gradient(145deg, #ec4899 0%, #9333ea 100%)' }}
-            title="View Rest Passes earned from 7-day study streaks"
+            title="Rest Passes earned from 7-day study streaks"
+            aria-label={`${progress.restPasses} Rest Passes`}
           >
-            <div className="text-[10.5px] opacity-90 flex items-center gap-1">
-              <Ticket className="w-3.5 h-3.5" /> Rest Passes
-            </div>
-            <div className="text-[22px] font-semibold tabular-nums leading-tight">{progress.restPasses}</div>
+            <Ticket className="w-4 h-4" />
+            <span className="text-[18px] font-semibold tabular-nums leading-none">{progress.restPasses}</span>
           </button>
           <div className="clay-tile clay-matte-green px-4 py-2.5 text-white min-w-[96px]">
             <div className="text-[10.5px] opacity-85">This week</div>
             <div className="text-[22px] font-semibold tabular-nums leading-tight">{weekTotal.toFixed(1)}h</div>
           </div>
-          <div className="clay-tile clay-matte-blue px-4 py-2.5 text-white min-w-[96px]">
+          <button
+            type="button"
+            onClick={() => setStreakModalOpen(true)}
+            className="clay-tile clay-matte-blue px-4 py-2.5 text-white min-w-[96px] text-left cursor-pointer transition-transform hover:-translate-y-0.5"
+            title="View monthly study dot tracker"
+          >
             <div className="text-[10.5px] opacity-85">Streak</div>
             <div className="text-[22px] font-semibold tabular-nums leading-tight">{Math.max(streak, progress.streakDays)}d</div>
-          </div>
+          </button>
         </div>
       </div>
 
@@ -237,70 +325,185 @@ export function StudyPage({ theme }: StudyPageProps) {
         </div>
       )}
 
-      {/* XP, Level & Achievement Badges Strip */}
+      {/* XP, Level, Prizes & 130 Mascot Badges Strip */}
       <section className="grolan-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+          <div className="flex items-center gap-3.5 min-w-0">
             <div
-              className="w-14 h-14 rounded-2xl flex flex-col items-center justify-center text-white shadow-lg"
+              className="w-14 h-14 rounded-2xl flex flex-col items-center justify-center text-white shadow-lg shrink-0"
               style={{ background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)' }}
             >
-              <span className="text-[10px] font-semibold uppercase opacity-85">LVL</span>
+              <span className="text-[9.5px] font-semibold uppercase opacity-85">LVL</span>
               <span className="text-[22px] font-bold leading-none tabular-nums">{levelInfo.level}</span>
             </div>
-            <div>
-              <h2 className="text-[18px] font-medium flex items-center gap-2" style={{ color: theme.textPrimary }}>
+            <div className="min-w-0">
+              <h2 className="text-[18px] font-medium flex flex-wrap items-center gap-2" style={{ color: theme.textPrimary }}>
                 {levelInfo.title}
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 tabular-nums">
-                  {progress.xp} XP
+                  {progress.xp.toLocaleString()} XP
                 </span>
+                {progress.xpMultiplier > 1 && (
+                  <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-violet-100 text-violet-700 tabular-nums">
+                    +{Math.round((progress.xpMultiplier - 1) * 100)}% XP Boost
+                  </span>
+                )}
               </h2>
               <p className="text-[12px] mt-0.5" style={{ color: theme.textMuted }}>
-                {levelInfo.xpIntoLevel} / {levelInfo.xpForNext} XP to Level {levelInfo.level + 1} · {daysToNextPass} more day{daysToNextPass === 1 ? '' : 's'} for +1 Rest Pass
+                {levelInfo.isMax
+                  ? 'Max Level 50 reached! Keep collecting every badge.'
+                  : `${levelInfo.xpIntoLevel} / ${levelInfo.xpForNext} XP to Level ${levelInfo.level + 1} · ${daysToNextPass} more day${daysToNextPass === 1 ? '' : 's'} for +1 Rest Pass`}
               </p>
+              {/* Smooth XP progress bar */}
+              <div className="mt-2 h-2 w-full max-w-[260px] rounded-full overflow-hidden" style={{ background: theme.subtleBg }}>
+                <div
+                  className="h-full rounded-full transition-all duration-500"
+                  style={{
+                    width: `${levelInfo.pct}%`,
+                    background: 'linear-gradient(90deg, #6366f1, #a855f7, #ec4899)',
+                  }}
+                />
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {Array.from({ length: 7 }, (_, i) => {
-              const filled = i < (progress.streakDays % 7 || (progress.streakDays > 0 && progress.streakDays % 7 === 0 ? 7 : 0));
-              return (
-                <span
-                  key={i}
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold transition-all"
-                  style={
-                    filled
-                      ? { background: 'linear-gradient(135deg, #ec4899, #9333ea)', color: '#fff', boxShadow: '0 4px 10px -4px rgba(147,51,234,0.6)' }
-                      : { background: theme.subtleBg, color: theme.textMuted }
-                  }
-                  title={`Day ${i + 1} toward Rest Pass`}
-                >
-                  {i === 6 ? <Ticket className="w-3.5 h-3.5" /> : i + 1}
-                </span>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Level Prizes & Reward Track Trigger */}
+            <button
+              type="button"
+              onClick={() => setRewardsModalOpen(true)}
+              className="relative px-3.5 py-2 rounded-2xl text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer border transition-transform hover:-translate-y-0.5"
+              style={{
+                background: unclaimedRewardsCount > 0 ? 'linear-gradient(135deg, #f59e0b, #ec4899)' : theme.subtleBg,
+                borderColor: unclaimedRewardsCount > 0 ? 'transparent' : theme.subtleBorder,
+                color: unclaimedRewardsCount > 0 ? '#ffffff' : theme.textPrimary,
+              }}
+            >
+              <Gift className="w-4 h-4" />
+              {unclaimedRewardsCount > 0 ? `Claim ${unclaimedRewardsCount} Prize${unclaimedRewardsCount === 1 ? '' : 's'}` : `Level Prizes (Lvl ${nextReward.level})`}
+              {unclaimedRewardsCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-rose-500 ring-2 ring-white animate-pulse" />
+              )}
+            </button>
+
+            {/* 7-day Rest Pass dot tracker */}
+            <div className="flex items-center gap-1.5">
+              {Array.from({ length: 7 }, (_, i) => {
+                const filled = i < (progress.streakDays % 7 || (progress.streakDays > 0 && progress.streakDays % 7 === 0 ? 7 : 0));
+                return (
+                  <span
+                    key={i}
+                    className="w-6.5 h-6.5 rounded-full flex items-center justify-center text-[10.5px] font-bold transition-all"
+                    style={
+                      filled
+                        ? { background: 'linear-gradient(135deg, #ec4899, #9333ea)', color: '#fff', boxShadow: '0 4px 10px -4px rgba(147,51,234,0.6)' }
+                        : { background: theme.subtleBg, color: theme.textMuted }
+                    }
+                    title={`Day ${i + 1} toward Rest Pass`}
+                  >
+                    {i === 6 ? <Ticket className="w-3 h-3" /> : i + 1}
+                  </span>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* Unlockable Achievement Badges */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {badges.map((b) => (
-            <div
-              key={b.id}
-              title={b.desc}
-              className={`shrink-0 px-3 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 border ${
-                b.unlocked ? '' : 'opacity-45 grayscale'
-              }`}
-              style={{
-                background: b.unlocked ? `${b.color}1a` : theme.subtleBg,
-                borderColor: b.unlocked ? `${b.color}66` : theme.subtleBorder,
-                color: theme.textPrimary,
-              }}
-            >
-              <Award className="w-3.5 h-3.5" style={{ color: b.color }} />
-              {b.title}
+        {/* Mascot Achievement Badges Header + Expand Toggle */}
+        <div className="pt-1 border-t space-y-3" style={{ borderColor: theme.subtleBorder }}>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <div className="flex items-center gap-2">
+              <Award className="w-4 h-4 text-amber-500" />
+              <span className="text-[13px] font-semibold" style={{ color: theme.textPrimary }}>
+                Mascot Badges
+              </span>
+              <span
+                className="px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums"
+                style={{ background: theme.subtleBg, color: theme.textSecondary }}
+              >
+                {unlockedBadgeCount} / {badges.length} unlocked
+              </span>
             </div>
-          ))}
+            <button
+              type="button"
+              onClick={() => setBadgesExpanded((v) => !v)}
+              className="px-3 py-1 rounded-full text-[11.5px] font-semibold flex items-center gap-1 cursor-pointer border transition-colors"
+              style={{ background: theme.subtleBg, borderColor: theme.subtleBorder, color: theme.textPrimary }}
+            >
+              {badgesExpanded ? 'Show less' : `See more (${badges.length} badges)`}
+              {badgesExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          {/* Category tabs when expanded */}
+          {badgesExpanded && (
+            <div className="flex flex-wrap gap-1.5">
+              {(['All', ...BADGE_CATEGORIES] as const).map((cat) => {
+                const active = badgeCategory === cat;
+                const catBadges = cat === 'All' ? badges : badges.filter((b) => b.category === cat);
+                const catUnlocked = catBadges.filter((b) => b.unlocked).length;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setBadgeCategory(cat)}
+                    className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-all"
+                    style={{
+                      background: active ? '#18181b' : theme.subtleBg,
+                      color: active ? '#ffffff' : theme.textSecondary,
+                    }}
+                  >
+                    {cat} ({catUnlocked}/{catBadges.length})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Mascot Badge Cards Grid */}
+          <div
+            className={`grid gap-2.5 ${
+              badgesExpanded
+                ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 max-h-[380px] overflow-y-auto pr-1'
+                : 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-8'
+            }`}
+          >
+            {(badgesExpanded ? filteredBadges : previewBadges).map((b) => (
+              <div
+                key={b.id}
+                title={`${b.title} (${b.tier}): ${b.desc}`}
+                className={`rounded-2xl p-2.5 flex flex-col items-center text-center border transition-all ${
+                  b.unlocked ? 'hover:-translate-y-0.5' : 'opacity-55 grayscale-[0.65]'
+                }`}
+                style={{
+                  background: b.unlocked ? `${b.color}12` : theme.subtleBg,
+                  borderColor: b.unlocked ? `${TIER_COLORS[b.tier]}88` : theme.subtleBorder,
+                }}
+              >
+                <BadgeMascotSvg
+                  mascot={b.mascot}
+                  color={b.color}
+                  tier={b.tier}
+                  unlocked={b.unlocked}
+                  className="w-11 h-11"
+                />
+                <span className="text-[11px] font-semibold leading-tight mt-1.5 line-clamp-1" style={{ color: theme.textPrimary }}>
+                  {b.title}
+                </span>
+                <span className="text-[9.5px] leading-tight mt-0.5 line-clamp-2" style={{ color: theme.textMuted }}>
+                  {b.desc}
+                </span>
+                <span
+                  className="mt-1 px-1.5 py-0.5 rounded-full text-[8.5px] font-bold uppercase tracking-wide"
+                  style={{
+                    background: `${TIER_COLORS[b.tier]}24`,
+                    color: TIER_COLORS[b.tier],
+                  }}
+                >
+                  {b.tier}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -578,7 +781,11 @@ export function StudyPage({ theme }: StudyPageProps) {
           <div className="flex items-center justify-center gap-2">
             <button
               type="button"
-              onClick={() => setRunning((r) => !r)}
+              onClick={() => {
+                if (running) pauseTimer();
+                else if (secondsLeft < durationSec && secondsLeft > 0) resumeTimer();
+                else startTimer({ durationSec, label: 'Study Garden focus', subject: 'Study', source: 'study' });
+              }}
               className="px-5 py-2 rounded-full text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer text-white clay-pill"
               style={{ background: '#168058' }}
             >
@@ -587,10 +794,7 @@ export function StudyPage({ theme }: StudyPageProps) {
             </button>
             <button
               type="button"
-              onClick={() => {
-                setRunning(false);
-                setSecondsLeft(durationSec);
-              }}
+              onClick={() => resetTimer(durationSec)}
               className="px-3.5 py-2 rounded-full text-[12px] font-medium border flex items-center gap-1.5 cursor-pointer"
               style={{ background: theme.subtleBg, borderColor: theme.subtleBorder, color: theme.textSecondary }}
             >
@@ -789,43 +993,436 @@ export function StudyPage({ theme }: StudyPageProps) {
         )}
       </AnimatePresence>
 
-      {/* Relaxing Rest Pass Celebration Modal */}
+      {/* Rest Pass Modal: Use Pass (with animated ticket tear!) OR Earn Pass */}
       <AnimatePresence>
         {relaxModalOpen && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={() => setRelaxModalOpen(false)}
-            className="fixed inset-0 z-[95] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => !tearAnimating && setRelaxModalOpen(false)}
+            className="fixed inset-0 z-[95] bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.92, y: 14 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95 }}
               onClick={(e) => e.stopPropagation()}
-              className="max-w-sm w-full rounded-[32px] p-7 text-center text-white space-y-4 shadow-2xl relative overflow-hidden"
-              style={{ background: 'linear-gradient(155deg, #38bdf8 0%, #818cf8 50%, #f472b6 100%)' }}
+              className="max-w-md w-full rounded-[32px] p-6 sm:p-7 text-center text-white space-y-4 shadow-2xl relative overflow-hidden"
+              style={{
+                background:
+                  progress.restPasses > 0
+                    ? 'linear-gradient(155deg, #38bdf8 0%, #818cf8 50%, #ec4899 100%)'
+                    : 'linear-gradient(155deg, #334155 0%, #4f46e5 55%, #9333ea 100%)',
+              }}
             >
               <button
                 type="button"
-                onClick={() => setRelaxModalOpen(false)}
+                onClick={() => !tearAnimating && setRelaxModalOpen(false)}
                 className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/25 flex items-center justify-center cursor-pointer"
                 aria-label="Close rest pass"
               >
                 <X className="w-4 h-4" />
               </button>
-              <div className="flex items-center justify-center gap-3 py-2">
-                <Cloud className="w-10 h-10 opacity-90 animate-bob" />
-                <Coffee className="w-12 h-12" />
-                <Cloud className="w-9 h-9 opacity-80 animate-bob" style={{ animationDelay: '0.6s' }} />
+
+              <div className="flex items-center justify-center gap-3 pt-1">
+                <Cloud className="w-9 h-9 opacity-85 animate-bob" />
+                <Coffee className="w-10 h-10" />
+                <Cloud className="w-8 h-8 opacity-75 animate-bob" style={{ animationDelay: '0.6s' }} />
               </div>
-              <h3 className="text-2xl font-semibold">Have fun &amp; recharge!</h3>
-              <p className="text-sm opacity-90">
-                Every 7-day continuous study streak earns +1 Rest Pass. Take a breath, sip warm tea, and keep your momentum bright.
-              </p>
-              <div className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/25 text-sm font-semibold">
-                <Ticket className="w-4 h-4" /> {progress.restPasses} Rest Pass{progress.restPasses === 1 ? '' : 'es'} ready
+
+              <div className="inline-flex items-center gap-1.5 px-4 py-1 rounded-full bg-white/25 text-xs font-semibold tabular-nums">
+                <Ticket className="w-3.5 h-3.5" /> {progress.restPasses} Rest Pass{progress.restPasses === 1 ? '' : 'es'} available
+              </div>
+
+              {progress.restPasses > 0 ? (
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="text-2xl font-semibold">Use a Rest Pass?</h3>
+                    <p className="text-xs opacity-90 mt-1">
+                      If you miss a day, a pass is automatically spent. No pass left means -50 XP &amp; streak reset.
+                    </p>
+                  </div>
+
+                  {/* Animated Tearing SVG Ticket */}
+                  <div className="relative h-24 w-full flex items-center justify-center select-none overflow-visible">
+                    {/* Burst sparkles on tear */}
+                    {tearAnimating &&
+                      Array.from({ length: 8 }, (_, idx) => (
+                        <motion.span
+                          key={idx}
+                          initial={{ x: 0, y: 0, scale: 0.4, opacity: 1 }}
+                          animate={{
+                            x: (idx % 2 === 0 ? -1 : 1) * (18 + idx * 9),
+                            y: -30 + (idx % 3) * 26,
+                            scale: 1.15,
+                            opacity: 0,
+                          }}
+                          transition={{ duration: 0.65, ease: 'easeOut' }}
+                          className="absolute w-2.5 h-2.5 rounded-full bg-amber-200 shadow"
+                        />
+                      ))}
+
+                    {/* Left half */}
+                    <motion.div
+                      animate={
+                        tearAnimating
+                          ? { x: -46, y: 12, rotate: -18, opacity: 0.1 }
+                          : { x: 0, y: 0, rotate: 0, opacity: 1 }
+                      }
+                      transition={{ duration: 0.62, ease: 'easeOut' }}
+                      className="w-36 h-20 -mr-[1px]"
+                    >
+                      <svg viewBox="0 0 144 80" className="w-full h-full drop-shadow-xl">
+                        <path
+                          d="M12 4 H140 L133 14 L141 24 L132 34 L142 44 L133 54 L141 64 L135 76 H12 A8 8 0 0 1 4 68 V50 A8 8 0 0 0 4 34 V12 A8 8 0 0 1 12 4 Z"
+                          fill="#ffffff"
+                        />
+                        <text x="68" y="34" textAnchor="middle" fill="#7e22ce" fontSize="13" fontWeight="800" letterSpacing="1.5">
+                          REST
+                        </text>
+                        <text x="68" y="52" textAnchor="middle" fill="#64748b" fontSize="10" fontWeight="600">
+                          ×{usePassCount} PASS{usePassCount > 1 ? 'ES' : ''}
+                        </text>
+                      </svg>
+                    </motion.div>
+
+                    {/* Right half */}
+                    <motion.div
+                      animate={
+                        tearAnimating
+                          ? { x: 46, y: 18, rotate: 20, opacity: 0.1 }
+                          : { x: 0, y: 0, rotate: 0, opacity: 1 }
+                      }
+                      transition={{ duration: 0.62, ease: 'easeOut' }}
+                      className="w-36 h-20 -ml-[1px]"
+                    >
+                      <svg viewBox="0 0 144 80" className="w-full h-full drop-shadow-xl">
+                        <path
+                          d="M4 4 H132 A8 8 0 0 1 140 12 V34 A8 8 0 0 0 140 50 V68 A8 8 0 0 1 132 76 H4 L10 64 L2 54 L11 44 L1 34 L10 24 L2 14 Z"
+                          fill="#fdf2f8"
+                        />
+                        <text x="76" y="34" textAnchor="middle" fill="#db2777" fontSize="13" fontWeight="800" letterSpacing="1.5">
+                          PASS
+                        </text>
+                        <text x="76" y="52" textAnchor="middle" fill="#9d174d" fontSize="9.5" fontWeight="600">
+                          ADMIT BREAK
+                        </text>
+                      </svg>
+                    </motion.div>
+                  </div>
+
+                  {/* Quantity selector */}
+                  <div className="flex items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      disabled={tearAnimating || usePassCount <= 1}
+                      onClick={() => setUsePassCount((c) => Math.max(1, c - 1))}
+                      className="w-8 h-8 rounded-full bg-white/25 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <span className="text-sm font-semibold tabular-nums min-w-[92px]">
+                      Use {usePassCount} of {progress.restPasses}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={tearAnimating || usePassCount >= progress.restPasses}
+                      onClick={() => setUsePassCount((c) => Math.min(progress.restPasses, c + 1))}
+                      className="w-8 h-8 rounded-full bg-white/25 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={tearAnimating}
+                    onClick={() => {
+                      const amountToTear = usePassCount;
+                      setTearAnimating(true);
+                      playChime('clay', data.settings.soundEnabled);
+                      window.setTimeout(() => {
+                        const next = useRestPass(todayKey, undefined, amountToTear);
+                        setProgress(next);
+                        setTearAnimating(false);
+                        setUsePassCount(1);
+                        triggerReaction('rest', `Tore ${amountToTear} Rest Pass${amountToTear > 1 ? 'es' : ''}! Recharge well.`);
+                        showToast(`Tore ${amountToTear} Rest Pass${amountToTear > 1 ? 'es' : ''}! ${next.restPasses} left.`);
+                      }, 680);
+                    }}
+                    className="w-full py-2.5 rounded-full bg-white text-purple-700 text-sm font-bold shadow-lg cursor-pointer hover:opacity-95 disabled:opacity-70"
+                  >
+                    {tearAnimating
+                      ? 'Tearing pass…'
+                      : `Use ${usePassCount} Rest Pass${usePassCount > 1 ? 'es' : ''}`}
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="text-2xl font-semibold">Earn a Rest Pass</h3>
+                    <p className="text-xs opacity-90 mt-1">
+                      You have 0 passes left! Missing a day applies a -50 XP penalty &amp; resets your streak.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2.5 text-left">
+                    {/* Path 1: Daily 1h Challenge */}
+                    <div className="rounded-2xl bg-white/15 p-3.5 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-semibold">
+                        <span>Daily 1h Focus Challenge</span>
+                        <span className="tabular-nums">{Math.min(1, todayHours).toFixed(1)} / 1.0h</span>
+                      </div>
+                      <div className="h-2 rounded-full bg-white/20 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-300 transition-all"
+                          style={{ width: `${Math.min(100, todayHours * 100)}%` }}
+                        />
+                      </div>
+                      {canClaimDailyPass ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = claimDailyEarnedPass(todayKey, todayHours);
+                            if (next) {
+                              setProgress(next);
+                              launchConfetti(40);
+                              playChime('complete', data.settings.soundEnabled);
+                              showToast('Earned +1 Rest Pass from your 1h focus challenge!');
+                            }
+                          }}
+                          className="w-full py-1.5 rounded-full bg-emerald-400 text-emerald-950 text-xs font-bold cursor-pointer"
+                        >
+                          Claim +1 Rest Pass
+                        </button>
+                      ) : (
+                        <p className="text-[11px] opacity-80">
+                          {progress.earnChallengeDate === todayKey
+                            ? 'Today’s challenge pass claimed!'
+                            : 'Log 1 hour of study today to earn +1 Rest Pass.'}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Path 2: 7-Day Streak */}
+                    <div className="rounded-2xl bg-white/15 p-3.5 flex items-center justify-between text-xs">
+                      <div>
+                        <p className="font-semibold">7-Day Study Streak</p>
+                        <p className="text-[11px] opacity-80">{daysToNextPass} more day{daysToNextPass === 1 ? '' : 's'} to earn +1 Pass</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRelaxModalOpen(false);
+                          startTimer({ durationSec: 25 * 60, label: 'Earn Rest Pass focus', subject: 'Study', source: 'study' });
+                        }}
+                        className="px-3.5 py-1.5 rounded-full bg-white text-purple-700 font-bold cursor-pointer shrink-0"
+                      >
+                        Start 25m
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {progress.passHistory && progress.passHistory.length > 0 && (
+                <div className="pt-3 border-t border-white/25 text-left space-y-1.5 max-h-28 overflow-y-auto">
+                  <p className="text-[10px] uppercase tracking-wider font-semibold opacity-80">Pass &amp; penalty log</p>
+                  {progress.passHistory.slice(0, 8).map((h) => (
+                    <div key={h.id} className="flex items-center justify-between gap-2 text-[10.5px] bg-white/15 rounded-lg px-2.5 py-1">
+                      <span className="truncate">{h.note}</span>
+                      <span className="opacity-80 tabular-nums shrink-0">{h.date}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Level Prizes & 50-Level Reward Track Modal */}
+      <AnimatePresence>
+        {rewardsModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setRewardsModalOpen(false)}
+            className="fixed inset-0 z-[95] bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              onClick={(e) => e.stopPropagation()}
+              className="grolan-card max-w-2xl w-full p-6 space-y-4 max-h-[85vh] flex flex-col"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xl font-semibold flex items-center gap-2" style={{ color: theme.textPrimary }}>
+                    <Gift className="w-5 h-5 text-amber-500" />
+                    50-Level Prize Track
+                  </h3>
+                  <p className="text-xs mt-0.5" style={{ color: theme.textMuted }}>
+                    Level {levelInfo.level} · {levelInfo.title} · Multiplier: {progress.xpMultiplier.toFixed(2)}× XP
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRewardsModalOpen(false)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
+                  style={{ background: theme.subtleBg, color: theme.textSecondary }}
+                  aria-label="Close rewards"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="overflow-y-auto pr-1 space-y-2.5 flex-1">
+                {LEVEL_REWARDS.map((rw) => {
+                  const unlocked = levelInfo.level >= rw.level;
+                  const claimed = progress.claimedLevelRewards.includes(rw.level);
+                  return (
+                    <div
+                      key={rw.level}
+                      className="rounded-2xl p-3.5 border flex items-center gap-3.5 transition-all"
+                      style={{
+                        background: claimed
+                          ? `${rw.color}10`
+                          : unlocked
+                            ? `${rw.color}1e`
+                            : theme.subtleBg,
+                        borderColor: unlocked && !claimed ? rw.color : theme.subtleBorder,
+                        opacity: unlocked ? 1 : 0.65,
+                      }}
+                    >
+                      <BadgeMascotSvg
+                        mascot={rw.mascot}
+                        color={rw.color}
+                        tier={rw.level >= 40 ? 'mythic' : rw.level >= 25 ? 'platinum' : rw.level >= 15 ? 'gold' : rw.level >= 8 ? 'silver' : 'bronze'}
+                        unlocked={unlocked}
+                        className="w-12 h-12"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white tabular-nums" style={{ background: rw.color }}>
+                            LVL {rw.level}
+                          </span>
+                          <span className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
+                            {rw.title}
+                          </span>
+                        </div>
+                        <p className="text-xs mt-0.5 font-medium" style={{ color: theme.textSecondary }}>
+                          {rw.perkLabel}
+                        </p>
+                      </div>
+
+                      {claimed ? (
+                        <span className="px-3 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 shrink-0">
+                          <Check className="w-3.5 h-3.5" /> Claimed
+                        </span>
+                      ) : unlocked ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = claimLevelReward(rw.level, todayKey);
+                            if (next) {
+                              setProgress(next);
+                              launchConfetti(60);
+                              playChime('complete', data.settings.soundEnabled);
+                              triggerReaction('celebrate', `Claimed Level ${rw.level} prize: ${rw.perkLabel}!`);
+                              showToast(`Claimed ${rw.title}: ${rw.perkLabel}!`);
+                            }
+                          }}
+                          className="px-4 py-1.5 rounded-full text-xs font-bold text-white cursor-pointer shrink-0 shadow-md"
+                          style={{ background: 'linear-gradient(135deg, #f59e0b, #ec4899)' }}
+                        >
+                          Claim Prize
+                        </button>
+                      ) : (
+                        <span className="px-3 py-1.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 shrink-0" style={{ background: theme.inputBg, color: theme.textMuted }}>
+                          <Lock className="w-3 h-3" /> Lvl {rw.level}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Streak Month Dot View Modal */}
+      <AnimatePresence>
+        {streakModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setStreakModalOpen(false)}
+            className="fixed inset-0 z-[95] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              onClick={(e) => e.stopPropagation()}
+              className="grolan-card max-w-md w-full p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-lg font-semibold" style={{ color: theme.textPrimary }}>
+                    {monthDots.label} · Study Dots
+                  </h3>
+                  <p className="text-xs" style={{ color: theme.textMuted }}>
+                    Current: {Math.max(streak, progress.streakDays)}d · Longest: {Math.max(progress.longestStreak || 0, computeLongestStreakFromDates(data.studyByDate))}d
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStreakModalOpen(false)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
+                  style={{ background: theme.subtleBg, color: theme.textSecondary }}
+                  aria-label="Close month dot view"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-7 gap-2 text-center text-[10px] font-medium" style={{ color: theme.textMuted }}>
+                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, idx) => (
+                  <span key={`${d}-${idx}`}>{d}</span>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-2">
+                {monthDots.cells.map((cell, idx) => {
+                  if (!cell) return <div key={`empty-${idx}`} />;
+                  const intensity =
+                    cell.hours >= 3 ? '#10b981' : cell.hours >= 1.5 ? '#34d399' : cell.hours > 0 ? '#6ee7b7' : theme.subtleBg;
+                  return (
+                    <div
+                      key={cell.key}
+                      title={`${cell.key}: ${cell.hours.toFixed(1)}h`}
+                      className="aspect-square rounded-full flex flex-col items-center justify-center text-[11px] font-medium tabular-nums"
+                      style={{
+                        background: intensity,
+                        color: cell.hours > 0 ? '#064e3b' : theme.textSecondary,
+                        outline: cell.isToday ? `2px solid ${theme.accent}` : 'none',
+                        outlineOffset: '2px',
+                      }}
+                    >
+                      {cell.day}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex items-center justify-end gap-3 pt-1 text-[10.5px]" style={{ color: theme.textMuted }}>
+                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full" style={{ background: theme.subtleBg }} /> 0h</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-300" /> &lt;1.5h</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-400" /> 1.5h+</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> 3h+</span>
               </div>
             </motion.div>
           </motion.div>

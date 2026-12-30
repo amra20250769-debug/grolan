@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { CSSProperties, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Calendar,
@@ -8,6 +8,7 @@ import {
   Heart,
   ImagePlus,
   Music,
+  Palette,
   PenLine,
   Plus,
   RefreshCw,
@@ -15,6 +16,7 @@ import {
   Smile,
   Sparkles,
   Sprout,
+  Star,
   Trash2,
   TrendingUp,
   Type,
@@ -63,13 +65,64 @@ const MOOD_BY_KEY: Record<MoodType, MoodMeta> = MOOD_LIST.reduce(
   {} as Record<MoodType, MoodMeta>
 );
 
-const PROMPTS = [
+const BASE_PROMPTS = [
   'What small moment brightened your morning?',
   'What are you proud of letting go of today?',
   'Describe a sound, scent, or light you want to remember.',
   'What feels light and effortless this week?',
   'Who made your day gentler, and how?',
 ];
+
+const PROMPT_OPENERS = [
+  'What surprised you about',
+  'Write three honest lines about',
+  'What small detail stood out in',
+  'If you could keep one feeling from',
+  'What did you quietly learn from',
+  'How would future-you describe',
+  'What made you pause and smile during',
+  'What deserves a gentler pace around',
+  'What helped you feel grounded through',
+  'What unspoken win appeared inside',
+];
+
+const PROMPT_TOPICS = [
+  'your morning routine',
+  'a conversation you had',
+  'something you finished',
+  'a moment of quiet',
+  'your energy right now',
+  'a place you visited',
+  'a habit you are building',
+  'a challenge you met',
+  'something you noticed outside',
+  'the way you rested',
+  'a song or story',
+  'your focus this week',
+];
+
+const PROMPT_CLOSERS = [
+  'today?',
+  'that you want to remember?',
+  'and why did it matter?',
+  'without judging it?',
+  'in just a few cozy sentences?',
+  'if you wrote it as a postcard?',
+  'that felt unexpectedly comforting?',
+  'and what comes next?',
+  'from a kinder angle?',
+];
+
+const GENERATED_PROMPTS: string[] = [];
+for (let c = 0; c < PROMPT_CLOSERS.length; c++) {
+  for (let t = 0; t < PROMPT_TOPICS.length; t++) {
+    for (let o = 0; o < PROMPT_OPENERS.length; o++) {
+      GENERATED_PROMPTS.push(`${PROMPT_OPENERS[(o + t) % PROMPT_OPENERS.length]} ${PROMPT_TOPICS[(t + c * 3) % PROMPT_TOPICS.length]} ${PROMPT_CLOSERS[(c + o) % PROMPT_CLOSERS.length]}`);
+    }
+  }
+}
+
+const PROMPTS = [...BASE_PROMPTS, ...GENERATED_PROMPTS];
 
 const DEFAULT_FILTER_TAGS = ['work', 'win', 'rest', 'friends', 'weekend', 'writing', 'boundaries'];
 
@@ -87,6 +140,8 @@ const FLOWER_PALETTES = [
 const GARDEN_STORAGE_KEY = 'grolan-focus-garden-v1';
 const SPOTIFY_STORAGE_KEY = 'grolan-spotify-playlists-v1';
 const DIARY_EXTRAS_KEY = 'grolan-diary-extras-v1';
+const FAV_PROMPTS_KEY = 'grolan-fav-prompts-v1';
+const CUSTOM_PROMPTS_KEY = 'grolan-custom-prompts-v1';
 
 const DIARY_FONTS: { id: string; label: string; family: string }[] = [
   { id: 'sans', label: 'Clean', family: '"Plus Jakarta Sans", system-ui, sans-serif' },
@@ -95,6 +150,37 @@ const DIARY_FONTS: { id: string; label: string; family: string }[] = [
   { id: 'script', label: 'Cursive', family: '"Dancing Script", cursive' },
   { id: 'mono', label: 'Typewriter', family: '"JetBrains Mono", monospace' },
 ];
+
+const PAPER_TEXTURES: { id: 'plain' | 'lined' | 'grid' | 'warm'; label: string }[] = [
+  { id: 'plain', label: 'Plain' },
+  { id: 'lined', label: 'Lined' },
+  { id: 'grid', label: 'Dot/Grid' },
+  { id: 'warm', label: 'Warm Paper' },
+];
+
+function getPaperStyle(texture: 'plain' | 'lined' | 'grid' | 'warm' | undefined, isDark: boolean): CSSProperties {
+  if (texture === 'lined') {
+    return {
+      backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : '#fffdf7',
+      backgroundImage: `repeating-linear-gradient(to bottom, transparent, transparent 25px, ${isDark ? 'rgba(255,255,255,0.09)' : 'rgba(100,116,139,0.16)'} 26px)`,
+    };
+  }
+  if (texture === 'grid') {
+    return {
+      backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : '#fcfdff',
+      backgroundImage: `radial-gradient(${isDark ? 'rgba(255,255,255,0.18)' : 'rgba(100,116,139,0.22)'} 1px, transparent 1px)`,
+      backgroundSize: '18px 18px',
+    };
+  }
+  if (texture === 'warm') {
+    return {
+      backgroundColor: isDark ? '#2a251d' : '#fbf3e2',
+    };
+  }
+  return {
+    backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : '#fafbfd',
+  };
+}
 
 const DIARY_STICKERS: { id: string; label: string; bg: string; color: string }[] = [
   { id: 'sunny', label: 'Sunny Day', bg: '#fef3c7', color: '#b45309' },
@@ -113,6 +199,9 @@ interface DiaryExtra {
   fontId: string;
   imageDataUrl: string;
   stickers: string[];
+  fontSizePx?: number;
+  textColor?: string;
+  paperTexture?: 'plain' | 'lined' | 'grid' | 'warm';
 }
 
 interface SavedSpotifyItem {
@@ -185,15 +274,9 @@ function hashStr(input: string): number {
   return Math.abs(h);
 }
 
-/** Deterministic baseline mood for past unlogged days so charts & year pixels feel rich immediately */
-function seededYearMood(dateKey: string): MoodType | null {
-  const h = hashStr(dateKey) % 100;
-  if (h < 5) return null; // occasional unlogged gray square matching screenshot
-  if (h < 9) return 'low'; // Rough (red)
-  if (h < 33) return 'tired'; // Low (coral)
-  if (h < 59) return 'steady'; // Okay (yellow)
-  if (h < 82) return 'calm'; // Good (blue)
-  return 'radiant'; // Great (green)
+/** Return null for unlogged dates so charts & Year Dots show only real user entries */
+function seededYearMood(_dateKey: string): MoodType | null {
+  return null;
 }
 
 function shortDayMonth(dateKey: string): string {
@@ -325,8 +408,7 @@ export function JournalPage({ theme }: JournalPageProps) {
         break;
       }
     }
-    const loggedKeys = Object.keys(data.gratitudeByDate).length;
-    return loggedKeys <= 2 ? Math.max(realStreak, 40) : Math.max(realStreak, 1);
+    return realStreak;
   }, [data.gratitudeByDate, todayKey]);
 
   const handleSelectTodayMood = (mood: MoodType) => {
@@ -354,8 +436,8 @@ export function JournalPage({ theme }: JournalPageProps) {
     for (let i = 29; i >= 0; i--) {
       const dk = addDays(todayKey, -i);
       const real = data.yearMoods[dk];
-      const mood: MoodType = real || seededYearMood(dk) || 'calm';
-      const meta = MOOD_BY_KEY[mood] || MOOD_BY_KEY.calm;
+      const mood: MoodType = real || 'steady';
+      const meta = real ? (MOOD_BY_KEY[real] || MOOD_BY_KEY.steady) : { ...MOOD_BY_KEY.steady, score: 0 };
       points.push({
         dateKey: dk,
         label: i === 0 ? 'Today' : shortDayMonth(dk),
@@ -407,6 +489,36 @@ export function JournalPage({ theme }: JournalPageProps) {
   const [formFontId, setFormFontId] = useState('sans');
   const [formImage, setFormImage] = useState('');
   const [formStickers, setFormStickers] = useState<string[]>([]);
+  const [formFontSize, setFormFontSize] = useState(14);
+  const [formTextColor, setFormTextColor] = useState('');
+  const [formPaper, setFormPaper] = useState<'plain' | 'lined' | 'grid' | 'warm'>('plain');
+  const [favPrompts, setFavPrompts] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(FAV_PROMPTS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [customPrompts, setCustomPrompts] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(CUSTOM_PROMPTS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [promptFilter, setPromptFilter] = useState<'all' | 'fav' | 'custom'>('all');
+  const [newPromptText, setNewPromptText] = useState('');
+  const [showAddPrompt, setShowAddPrompt] = useState(false);
+
+  // Doodle canvas state
+  const [showDoodlePad, setShowDoodlePad] = useState(false);
+  const [doodleColor, setDoodleColor] = useState('#18181b');
+  const [doodleSize, setDoodleSize] = useState(3);
+  const doodleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const drawingRef = useRef(false);
+
   const [diaryExtras, setDiaryExtras] = useState<Record<string, DiaryExtra>>(() => {
     try {
       const raw = localStorage.getItem(DIARY_EXTRAS_KEY);
@@ -429,6 +541,95 @@ export function JournalPage({ theme }: JournalPageProps) {
       // ignore quota errors
     }
   }, [diaryExtras]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FAV_PROMPTS_KEY, JSON.stringify(favPrompts));
+    } catch {
+      // ignore
+    }
+  }, [favPrompts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CUSTOM_PROMPTS_KEY, JSON.stringify(customPrompts));
+    } catch {
+      // ignore
+    }
+  }, [customPrompts]);
+
+  const activePromptPool = useMemo(() => {
+    if (promptFilter === 'fav') return favPrompts.length > 0 ? favPrompts : PROMPTS;
+    if (promptFilter === 'custom') return customPrompts.length > 0 ? customPrompts : PROMPTS;
+    return [...customPrompts, ...PROMPTS];
+  }, [promptFilter, favPrompts, customPrompts]);
+
+  const currentPromptText = activePromptPool[promptIndex % Math.max(1, activePromptPool.length)] || PROMPTS[0];
+
+  const getDoodlePoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = doodleCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const handleDoodleDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = doodleCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    drawingRef.current = true;
+    const { x, y } = getDoodlePoint(e);
+    ctx.strokeStyle = doodleColor;
+    ctx.lineWidth = doodleSize;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleDoodleMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!drawingRef.current) return;
+    const ctx = doodleCanvasRef.current?.getContext('2d');
+    if (!ctx) return;
+    const { x, y } = getDoodlePoint(e);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const handleDoodleUp = () => {
+    drawingRef.current = false;
+  };
+
+  const clearDoodleCanvas = () => {
+    const canvas = doodleCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    ctx.fillStyle = '#fffdf8';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  };
+
+  const attachDoodleToEntry = () => {
+    const canvas = doodleCanvasRef.current;
+    if (!canvas) return;
+    setFormImage(canvas.toDataURL('image/png'));
+    setShowDoodlePad(false);
+    showToast('Attached drawing to entry');
+  };
+
+  useEffect(() => {
+    if (showDoodlePad) {
+      const canvas = doodleCanvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (canvas && ctx) {
+        ctx.fillStyle = '#fffdf8';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+    }
+  }, [showDoodlePad]);
 
   const handleDiaryImageUpload = (file: File | null) => {
     if (!file) return;
@@ -496,6 +697,10 @@ export function JournalPage({ theme }: JournalPageProps) {
     setFormFontId('sans');
     setFormImage('');
     setFormStickers([]);
+    setFormFontSize(14);
+    setFormTextColor('');
+    setFormPaper('plain');
+    setShowDoodlePad(false);
     setComposerOpen(true);
   };
 
@@ -505,10 +710,14 @@ export function JournalPage({ theme }: JournalPageProps) {
     setFormMood(entry.mood);
     setFormBody(entry.body);
     setFormTags(entry.tags.join(', '));
-    const extra = diaryExtras[entry.id];
+    const extra = diaryExtras[entry.id] || diaryExtras[`${entry.date}-${entry.title || 'entry'}`];
     setFormFontId(extra?.fontId || 'sans');
     setFormImage(extra?.imageDataUrl || '');
     setFormStickers(extra?.stickers || []);
+    setFormFontSize(extra?.fontSizePx || 14);
+    setFormTextColor(extra?.textColor || '');
+    setFormPaper(extra?.paperTexture || 'plain');
+    setShowDoodlePad(false);
     setComposerOpen(true);
   };
 
@@ -520,6 +729,14 @@ export function JournalPage({ theme }: JournalPageProps) {
       .map((s) => s.trim().toLowerCase().replace(/^#/, ''))
       .filter(Boolean)
       .slice(0, 6);
+    const savedExtra: DiaryExtra = {
+      fontId: formFontId,
+      imageDataUrl: formImage,
+      stickers: formStickers,
+      fontSizePx: formFontSize,
+      textColor: formTextColor || undefined,
+      paperTexture: formPaper,
+    };
 
     if (editingEntry) {
       updateJournalEntry(editingEntry.id, {
@@ -530,7 +747,7 @@ export function JournalPage({ theme }: JournalPageProps) {
       });
       setDiaryExtras((prev) => ({
         ...prev,
-        [editingEntry.id]: { fontId: formFontId, imageDataUrl: formImage, stickers: formStickers },
+        [editingEntry.id]: savedExtra,
       }));
       showToast('Updated journal entry');
     } else {
@@ -539,13 +756,13 @@ export function JournalPage({ theme }: JournalPageProps) {
         title: formTitle.trim() || 'Quiet reflection',
         date: todayKey,
         mood: formMood,
-        prompt: PROMPTS[promptIndex],
+        prompt: currentPromptText,
         body: formBody.trim(),
         tags,
       });
       setDiaryExtras((prev) => ({
         ...prev,
-        [nextKey]: { fontId: formFontId, imageDataUrl: formImage, stickers: formStickers },
+        [nextKey]: savedExtra,
       }));
       showToast('Saved note to future you');
     }
@@ -599,7 +816,7 @@ export function JournalPage({ theme }: JournalPageProps) {
 
   // Focus garden state (7-day Mon..Sun counts stored in localStorage)
   const [gardenCounts, setGardenCounts] = useState<number[]>(() => {
-    if (typeof window === 'undefined') return [3, 0, 0, 0, 0, 0, 0];
+    if (typeof window === 'undefined') return [0, 0, 0, 0, 0, 0, 0];
     try {
       const raw = localStorage.getItem(GARDEN_STORAGE_KEY);
       if (raw) {
@@ -1156,6 +1373,9 @@ export function JournalPage({ theme }: JournalPageProps) {
             {filteredEntries.map((entry, idx) => {
               const meta = MOOD_BY_KEY[entry.mood] || MOOD_BY_KEY.calm;
               const isHero = idx === 0 && filteredEntries.length !== 2;
+              const extra = diaryExtras[entry.id] || diaryExtras[`${entry.date}-${entry.title || 'entry'}`];
+              const fontObj = DIARY_FONTS.find((f) => f.id === extra?.fontId);
+              const paperCss = getPaperStyle(extra?.paperTexture, theme.isDark);
               return (
                 <article
                   key={entry.id}
@@ -1164,7 +1384,7 @@ export function JournalPage({ theme }: JournalPageProps) {
                     isHero ? 'md:col-span-2' : ''
                   }`}
                   style={{
-                    background: theme.isDark ? 'rgba(255,255,255,0.05)' : '#fbfcfd',
+                    ...paperCss,
                     border: `1px solid ${theme.isDark ? 'rgba(255,255,255,0.08)' : '#eceff4'}`,
                   }}
                 >
@@ -1186,12 +1406,40 @@ export function JournalPage({ theme }: JournalPageProps) {
                           {shortDayMonth(entry.date)}
                         </span>
                       </div>
+                      {extra?.imageDataUrl && (
+                        <img
+                          src={extra.imageDataUrl}
+                          alt=""
+                          className="w-full max-h-36 object-cover rounded-xl mt-2 border"
+                          style={{ borderColor: theme.subtleBorder }}
+                        />
+                      )}
                       <p
                         className="text-[13px] leading-relaxed mt-1 line-clamp-2"
-                        style={{ color: theme.textSecondary }}
+                        style={{
+                          color: extra?.textColor || theme.textSecondary,
+                          fontFamily: fontObj?.family,
+                        }}
                       >
                         {entry.body}
                       </p>
+                      {extra?.stickers && extra.stickers.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {extra.stickers.map((sid) => {
+                            const st = DIARY_STICKERS.find((x) => x.id === sid);
+                            if (!st) return null;
+                            return (
+                              <span
+                                key={sid}
+                                className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                                style={{ background: st.bg, color: st.color }}
+                              >
+                                {st.label}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
@@ -1638,7 +1886,7 @@ export function JournalPage({ theme }: JournalPageProps) {
               exit={{ opacity: 0, scale: 0.95, y: 12 }}
               onClick={(e) => e.stopPropagation()}
               onSubmit={handleSaveEntry}
-              className="w-full max-w-lg rounded-[26px] p-6 space-y-4 shadow-2xl"
+              className="w-full max-w-lg rounded-[26px] p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
               style={{
                 background: theme.isDark ? '#1a2033' : '#ffffff',
                 color: theme.textPrimary,
@@ -1666,19 +1914,103 @@ export function JournalPage({ theme }: JournalPageProps) {
 
               {!editingEntry && (
                 <div
-                  className="rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12.5px]"
+                  className="rounded-2xl px-3.5 py-2.5 space-y-2 text-[12.5px]"
                   style={{ background: theme.isDark ? 'rgba(255,255,255,0.06)' : '#f4f6fb', color: theme.textSecondary }}
                 >
-                  <span className="italic">“{PROMPTS[promptIndex]}”</span>
-                  <button
-                    type="button"
-                    onClick={() => setPromptIndex((i) => (i + 1) % PROMPTS.length)}
-                    className="p-1.5 rounded-full cursor-pointer shrink-0"
-                    style={{ color: theme.textPrimary }}
-                    title="Shuffle prompt"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="italic flex-1">“{currentPromptText}”</span>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFavPrompts((prev) =>
+                            prev.includes(currentPromptText)
+                              ? prev.filter((p) => p !== currentPromptText)
+                              : [...prev, currentPromptText]
+                          )
+                        }
+                        className="p-1.5 rounded-full cursor-pointer"
+                        style={{ color: favPrompts.includes(currentPromptText) ? '#f59e0b' : theme.textMuted }}
+                        title="Favorite prompt"
+                      >
+                        <Star
+                          className="w-3.5 h-3.5"
+                          fill={favPrompts.includes(currentPromptText) ? '#f59e0b' : 'none'}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPromptIndex((i) => (i + 1) % activePromptPool.length)}
+                        className="p-1.5 rounded-full cursor-pointer"
+                        style={{ color: theme.textPrimary }}
+                        title="Shuffle prompt"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'all', label: `All (${customPrompts.length + PROMPTS.length})` },
+                          { id: 'fav', label: `Saved (${favPrompts.length})` },
+                          { id: 'custom', label: `Mine (${customPrompts.length})` },
+                        ] as const
+                      ).map((pf) => (
+                        <button
+                          key={pf.id}
+                          type="button"
+                          onClick={() => {
+                            setPromptFilter(pf.id);
+                            setPromptIndex(0);
+                          }}
+                          className="px-2 py-0.5 rounded-full cursor-pointer font-medium"
+                          style={{
+                            background: promptFilter === pf.id ? '#18181b' : 'transparent',
+                            color: promptFilter === pf.id ? '#ffffff' : theme.textMuted,
+                          }}
+                        >
+                          {pf.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddPrompt((v) => !v)}
+                      className="inline-flex items-center gap-0.5 font-medium cursor-pointer hover:underline"
+                      style={{ color: theme.textPrimary }}
+                    >
+                      <Plus className="w-3 h-3" /> Custom prompt
+                    </button>
+                  </div>
+                  {showAddPrompt && (
+                    <div className="flex items-center gap-1.5 pt-1">
+                      <input
+                        type="text"
+                        value={newPromptText}
+                        onChange={(e) => setNewPromptText(e.target.value)}
+                        placeholder="Write your own reflection prompt..."
+                        className="sunny-input flex-1 rounded-full px-3 py-1 text-[12px] outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const t = newPromptText.trim();
+                          if (!t) return;
+                          setCustomPrompts((prev) => [t, ...prev]);
+                          setPromptFilter('custom');
+                          setPromptIndex(0);
+                          setNewPromptText('');
+                          setShowAddPrompt(false);
+                          showToast('Added custom prompt');
+                        }}
+                        className="px-3 py-1 rounded-full text-[11px] font-semibold bg-zinc-900 text-white cursor-pointer"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1745,17 +2077,134 @@ export function JournalPage({ theme }: JournalPageProps) {
                   })}
                 </div>
 
-                <label className="px-3 py-1 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
-                  <ImagePlus className="w-3.5 h-3.5" />
-                  Photo
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => handleDiaryImageUpload(e.target.files?.[0] || null)}
-                  />
-                </label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowDoodlePad((v) => !v)}
+                    className="px-3 py-1 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  >
+                    <PenLine className="w-3.5 h-3.5" />
+                    {showDoodlePad ? 'Close pad' : 'Draw'}
+                  </button>
+                  <label className="px-3 py-1 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    Photo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => handleDiaryImageUpload(e.target.files?.[0] || null)}
+                    />
+                  </label>
+                </div>
               </div>
+
+              {/* Paper Texture, Text Size & Ink Color Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-1 flex-wrap">
+                  {PAPER_TEXTURES.map((pt) => (
+                    <button
+                      key={pt.id}
+                      type="button"
+                      onClick={() => setFormPaper(pt.id)}
+                      className="px-2 py-0.5 rounded-full cursor-pointer font-medium"
+                      style={{
+                        background: formPaper === pt.id ? '#18181b' : theme.subtleBg,
+                        color: formPaper === pt.id ? '#ffffff' : theme.textSecondary,
+                      }}
+                    >
+                      {pt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span style={{ color: theme.textMuted }}>Size</span>
+                  <input
+                    type="range"
+                    min={12}
+                    max={22}
+                    value={formFontSize}
+                    onChange={(e) => setFormFontSize(Number(e.target.value))}
+                    className="w-16 accent-zinc-900"
+                  />
+                  <label className="flex items-center gap-1 cursor-pointer" title="Text ink color">
+                    <Palette className="w-3.5 h-3.5" style={{ color: theme.textMuted }} />
+                    <input
+                      type="color"
+                      value={formTextColor || (theme.isDark ? '#f4f4f5' : '#18181b')}
+                      onChange={(e) => setFormTextColor(e.target.value)}
+                      className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
+                    />
+                  </label>
+                  {formTextColor && (
+                    <button
+                      type="button"
+                      onClick={() => setFormTextColor('')}
+                      className="text-[10px] underline cursor-pointer"
+                      style={{ color: theme.textMuted }}
+                    >
+                      reset
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Compact Freehand Doodle Pad */}
+              {showDoodlePad && (
+                <div className="rounded-2xl p-3 space-y-2 border" style={{ borderColor: theme.subtleBorder, background: theme.isDark ? 'rgba(255,255,255,0.04)' : '#f8fafc' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {['#18181b', '#e11d48', '#2563eb', '#16a34a', '#9333ea', '#f59e0b'].map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setDoodleColor(c)}
+                          className={`w-5 h-5 rounded-full cursor-pointer ${doodleColor === c ? 'ring-2 ring-offset-1 ring-slate-800' : ''}`}
+                          style={{ background: c }}
+                          aria-label={`Ink ${c}`}
+                        />
+                      ))}
+                      <input
+                        type="range"
+                        min={1}
+                        max={10}
+                        value={doodleSize}
+                        onChange={(e) => setDoodleSize(Number(e.target.value))}
+                        className="w-14 ml-1"
+                        title="Brush size"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={clearDoodleCanvas}
+                        className="px-2.5 py-1 rounded-full text-[11px] cursor-pointer"
+                        style={{ background: theme.subtleBg, color: theme.textSecondary }}
+                      >
+                        Clear
+                      </button>
+                      <button
+                        type="button"
+                        onClick={attachDoodleToEntry}
+                        className="px-3 py-1 rounded-full text-[11px] font-semibold bg-zinc-900 text-white cursor-pointer"
+                      >
+                        Attach drawing
+                      </button>
+                    </div>
+                  </div>
+                  <canvas
+                    ref={doodleCanvasRef}
+                    width={460}
+                    height={190}
+                    onPointerDown={handleDoodleDown}
+                    onPointerMove={handleDoodleMove}
+                    onPointerUp={handleDoodleUp}
+                    onPointerLeave={handleDoodleUp}
+                    className="w-full h-[160px] rounded-xl border touch-none cursor-crosshair bg-[#fffdf8]"
+                    style={{ borderColor: theme.subtleBorder }}
+                  />
+                </div>
+              )}
 
               {/* Attached Image Preview */}
               {formImage && (
@@ -1780,11 +2229,11 @@ export function JournalPage({ theme }: JournalPageProps) {
                 placeholder="Write a few honest lines..."
                 className="w-full rounded-2xl px-4 py-3 leading-relaxed resize-none focus:outline-none border"
                 style={{
+                  ...getPaperStyle(formPaper, theme.isDark),
                   fontFamily: DIARY_FONTS.find((f) => f.id === formFontId)?.family || DIARY_FONTS[0].family,
-                  fontSize: formFontId === 'hand' || formFontId === 'script' ? '18px' : '13.5px',
-                  background: theme.isDark ? 'rgba(255,255,255,0.06)' : '#fafbfd',
+                  fontSize: `${formFontId === 'hand' || formFontId === 'script' ? formFontSize + 4 : formFontSize}px`,
                   borderColor: theme.subtleBorder,
-                  color: theme.textPrimary,
+                  color: formTextColor || theme.textPrimary,
                 }}
               />
 

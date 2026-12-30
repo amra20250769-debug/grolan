@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { CheckCircle2, Circle, Loader2, Mic, MicOff, Plus, Send, Sparkles, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { usePlanner } from '../context/PlannerContext';
@@ -9,6 +9,8 @@ import {
   speakText,
   stopSpeaking,
 } from '../lib/buddyClient';
+import { awardStudyXp } from '../lib/studyProgress';
+import { ensureSharedSubject, loadSharedSubjects, recordSubjectStudy, SharedSubject } from '../lib/subjects';
 import { SkyThemeConfig } from '../lib/skyTheme';
 import { StudyAssignment, TutorMascot, TutorTone } from '../types/planner';
 
@@ -107,13 +109,58 @@ interface ChatMsg {
   error?: boolean;
 }
 
+type HelperTab = 'assignments' | 'quests' | 'exams';
+
+interface OfflineCard {
+  id: string;
+  subject: string;
+  q: string;
+  a: string;
+}
+
+const HELPER_META_KEY = 'grolan-helper-meta-v1';
+const OFFLINE_CARDS_KEY = 'grolan-offline-study-cards-v1';
+
 export function HelperPage({ theme }: HelperPageProps) {
   const planner = usePlanner();
-  const { data, updateSettings, addAssignment, toggleAssignment, deleteAssignment, showToast } = planner;
+  const { data, todayKey, updateSettings, addAssignment, toggleAssignment, deleteAssignment, showToast } = planner;
   const { tutorName, tutorMascot, tutorColor, tutorTone } = data.settings;
 
+  const [helperTab, setHelperTab] = useState<HelperTab>('assignments');
+  const [mascotExpanded, setMascotExpanded] = useState(false);
+  const [sharedSubjects, setSharedSubjects] = useState<SharedSubject[]>(() => loadSharedSubjects());
+  const [itemKindMap, setItemKindMap] = useState<Record<string, HelperTab>>(() => {
+    try {
+      const raw = localStorage.getItem(HELPER_META_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [offlineCards, setOfflineCards] = useState<OfflineCard[]>(() => {
+    try {
+      const raw = localStorage.getItem(OFFLINE_CARDS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [cardQ, setCardQ] = useState('');
+  const [cardA, setCardA] = useState('');
+  const [cardSubj, setCardSubj] = useState('');
+  const [activeCardIdx, setActiveCardIdx] = useState(0);
+  const [cardFlipped, setCardFlipped] = useState(false);
+  const [bonusXp, setBonusXp] = useState(0);
+
+  useEffect(() => {
+    try { localStorage.setItem(HELPER_META_KEY, JSON.stringify(itemKindMap)); } catch { /* ignore */ }
+  }, [itemKindMap]);
+  useEffect(() => {
+    try { localStorage.setItem(OFFLINE_CARDS_KEY, JSON.stringify(offlineCards)); } catch { /* ignore */ }
+  }, [offlineCards]);
+
   const [title, setTitle] = useState('');
-  const [subject, setSubject] = useState('Calculus');
+  const [subject, setSubject] = useState('General');
   const [dueDate, setDueDate] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -124,13 +171,20 @@ export function HelperPage({ theme }: HelperPageProps) {
     {
       id: 'welcome',
       from: 'bot',
-      text: `Hi! I'm ${tutorName}. Ask me anything — study help, quiz questions, deadlines, or say "I drank 2 cups of water" or "add math quest tomorrow" and I'll log it for you.`,
+      text: `Hi! I'm ${tutorName}. I work online AND offline — ask what to study first, run a weekly review, log water, or practice flashcards below to earn XP.`,
     },
   ]);
 
   const completedCount = data.assignments.filter((a) => a.done).length;
-  const xp = completedCount * 25;
+  const xp = completedCount * 25 + bonusXp;
   const level = Math.floor(xp / 100) + 1;
+
+  const filteredAssignments = useMemo(() => {
+    return data.assignments.filter((a) => {
+      const kind = itemKindMap[a.id] || 'assignments';
+      return kind === helperTab;
+    });
+  }, [data.assignments, itemKindMap, helperTab]);
 
   const columns = useMemo(() => {
     const rescue: StudyAssignment[] = [];
@@ -138,7 +192,7 @@ export function HelperPage({ theme }: HelperPageProps) {
     const later: StudyAssignment[] = [];
     const conquered: StudyAssignment[] = [];
 
-    data.assignments.forEach((a) => {
+    filteredAssignments.forEach((a) => {
       if (a.done) {
         conquered.push(a);
         return;
@@ -155,20 +209,74 @@ export function HelperPage({ theme }: HelperPageProps) {
       { key: 'later', label: 'Later', items: later, color: '#3b82b6', hint: 'More than a week out' },
       { key: 'done', label: 'Conquered', items: conquered, color: '#56a874', hint: '+25 XP each' },
     ];
-  }, [data.assignments]);
+  }, [filteredAssignments]);
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    const subj = subject.trim() || 'General';
+    const beforeIds = new Set(data.assignments.map((a) => a.id));
     addAssignment({
       title: title.trim(),
-      subject: subject.trim() || 'General',
+      subject: subj,
       dueDate,
       done: false,
     });
+    setSharedSubjects(ensureSharedSubject(subj));
+    try {
+      const raw = localStorage.getItem('grolan-helper-pending-kind');
+      const map = raw ? JSON.parse(raw) : {};
+      map[title.trim().toLowerCase()] = helperTab;
+      localStorage.setItem('grolan-helper-pending-kind', JSON.stringify(map));
+    } catch { /* ignore */ }
+    void beforeIds;
     setTitle('');
     setDueDate('');
-    showToast('Added quest to Study Helper');
+    showToast(`Added to ${helperTab === 'exams' ? 'Examinations' : helperTab === 'quests' ? 'Quests' : 'Assignments'}`);
+  };
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('grolan-helper-pending-kind');
+      if (!raw) return;
+      const pending = JSON.parse(raw) as Record<string, HelperTab>;
+      let changed = false;
+      const next = { ...itemKindMap };
+      data.assignments.forEach((a) => {
+        const key = a.title.toLowerCase();
+        if (pending[key] && !next[a.id]) {
+          next[a.id] = pending[key];
+          delete pending[key];
+          changed = true;
+        }
+      });
+      if (changed) {
+        setItemKindMap(next);
+        localStorage.setItem('grolan-helper-pending-kind', JSON.stringify(pending));
+      }
+    } catch { /* ignore */ }
+  }, [data.assignments, itemKindMap]);
+
+  const handleAddOfflineCard = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cardQ.trim() || !cardA.trim()) return;
+    const subj = cardSubj.trim() || 'General';
+    setOfflineCards((prev) => [
+      ...prev,
+      { id: `oc-${Date.now()}`, subject: subj, q: cardQ.trim(), a: cardA.trim() },
+    ]);
+    setSharedSubjects(ensureSharedSubject(subj));
+    setCardQ('');
+    setCardA('');
+    showToast(`Saved flashcard in ${subj}`);
+  };
+
+  const handlePracticeAward = (kind: 'flashcards' | 'mcq' | 'quiz' | 'matching' | 'explanation' | 'written', xpGain: number) => {
+    const active = offlineCards[activeCardIdx % Math.max(1, offlineCards.length)];
+    awardStudyXp(xpGain, kind, todayKey);
+    if (active) setSharedSubjects(recordSubjectStudy(active.subject, xpGain, 0));
+    setBonusXp((b) => b + xpGain);
+    showToast(`+${xpGain} XP (${kind}) earned!`);
   };
 
   const sendTutorMessage = async (rawText: string) => {
@@ -297,16 +405,31 @@ export function HelperPage({ theme }: HelperPageProps) {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-5 sunny-glass rounded-3xl p-6 space-y-4">
           <div className="flex items-center gap-4">
-            <div
-              className="w-28 h-28 rounded-3xl flex items-center justify-center shrink-0"
+            <button
+              type="button"
+              onClick={() => setMascotExpanded((v) => !v)}
+              title="Tap to customize study mascot"
+              className="w-16 h-16 rounded-2xl flex items-center justify-center shrink-0 cursor-pointer transition-transform hover:scale-105"
               style={{ background: theme.subtleBg }}
             >
-              <MascotAvatar kind={tutorMascot} color={tutorColor} />
-            </div>
+              <div className="scale-[0.65]">
+                <MascotAvatar kind={tutorMascot} color={tutorColor} />
+              </div>
+            </button>
             <div className="flex-1 min-w-0 space-y-2">
-              <label className="text-[11px] font-medium block" style={{ color: theme.textMuted }}>
-                Companion Name
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-medium block" style={{ color: theme.textMuted }}>
+                  Companion Name
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setMascotExpanded((v) => !v)}
+                  className="text-[10.5px] font-medium cursor-pointer"
+                  style={{ color: theme.accent }}
+                >
+                  {mascotExpanded ? 'Hide looks' : 'Customize'}
+                </button>
+              </div>
               <input
                 type="text"
                 value={tutorName}
@@ -328,7 +451,7 @@ export function HelperPage({ theme }: HelperPageProps) {
             </div>
           </div>
 
-          <div className="space-y-3 pt-1">
+          {mascotExpanded && <div className="space-y-3 pt-1">
             <div>
               <div className="text-[11px] font-medium mb-1.5" style={{ color: theme.textMuted }}>Mascot</div>
               <div className="grid grid-cols-4 gap-1.5">
@@ -390,7 +513,7 @@ export function HelperPage({ theme }: HelperPageProps) {
                 </div>
               </div>
             </div>
-          </div>
+          </div>}
         </div>
 
         {/* Interactive Coach Chat */}
@@ -512,6 +635,44 @@ export function HelperPage({ theme }: HelperPageProps) {
         </div>
       </div>
 
+      {/* Assignments / Quests / Examinations Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 p-1 rounded-full sunny-glass-subtle">
+          {([
+            { id: 'assignments', label: 'Assignments' },
+            { id: 'quests', label: 'Quests' },
+            { id: 'exams', label: 'Examinations' },
+          ] as { id: HelperTab; label: string }[]).map((t) => {
+            const active = helperTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setHelperTab(t.id)}
+                className="px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all"
+                style={
+                  active
+                    ? { background: theme.accent, color: theme.accentText }
+                    : { color: theme.textSecondary }
+                }
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+        {sharedSubjects.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
+            {sharedSubjects.slice(0, 5).map((s) => (
+              <span key={s.id} className="px-2.5 py-1 rounded-full font-medium" style={{ background: theme.subtleBg, color: theme.textSecondary }}>
+                <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: s.color }} />
+                {s.name} · {s.xp} XP
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Add Assignment / Quest */}
       <form onSubmit={handleAdd} className="sunny-glass rounded-3xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-12 gap-3">
         <input
@@ -622,6 +783,128 @@ export function HelperPage({ theme }: HelperPageProps) {
           </div>
         ))}
       </div>
+
+      {/* Offline Practice Studio (Works 100% Without Internet) */}
+      <section className="sunny-glass rounded-3xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-semibold" style={{ color: theme.textPrimary }}>
+              Offline Study Studio
+            </h2>
+            <p className="text-xs" style={{ color: theme.textMuted }}>
+              Flashcards, quick recall, and multi-method XP — works completely offline.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {([
+              { kind: 'mcq', label: '+15 XP MCQ' },
+              { kind: 'quiz', label: '+20 XP Quiz' },
+              { kind: 'matching', label: '+15 XP Match' },
+              { kind: 'explanation', label: '+20 XP Explain' },
+              { kind: 'written', label: '+25 XP Written' },
+            ] as const).map((m) => (
+              <button
+                key={m.kind}
+                type="button"
+                onClick={() => handlePracticeAward(m.kind, m.kind === 'written' ? 25 : m.kind === 'quiz' || m.kind === 'explanation' ? 20 : 15)}
+                className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer border"
+                style={{ background: theme.subtleBg, borderColor: theme.subtleBorder, color: theme.textPrimary }}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <form onSubmit={handleAddOfflineCard} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <input
+            type="text"
+            value={cardSubj}
+            onChange={(e) => setCardSubj(e.target.value)}
+            placeholder="Subject"
+            className="sm:col-span-2 px-3 py-2 rounded-xl text-xs border outline-none"
+            style={{ background: theme.inputBg, borderColor: theme.subtleBorder, color: theme.textPrimary }}
+          />
+          <input
+            type="text"
+            value={cardQ}
+            onChange={(e) => setCardQ(e.target.value)}
+            placeholder="Question / prompt..."
+            className="sm:col-span-4 px-3 py-2 rounded-xl text-xs border outline-none"
+            style={{ background: theme.inputBg, borderColor: theme.subtleBorder, color: theme.textPrimary }}
+          />
+          <input
+            type="text"
+            value={cardA}
+            onChange={(e) => setCardA(e.target.value)}
+            placeholder="Answer / explanation..."
+            className="sm:col-span-4 px-3 py-2 rounded-xl text-xs border outline-none"
+            style={{ background: theme.inputBg, borderColor: theme.subtleBorder, color: theme.textPrimary }}
+          />
+          <button
+            type="submit"
+            className="sm:col-span-2 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+            style={{ background: theme.accent, color: theme.accentText }}
+          >
+            Add Card
+          </button>
+        </form>
+
+        {offlineCards.length > 0 && (() => {
+          const card = offlineCards[activeCardIdx % offlineCards.length];
+          return (
+            <div className="flex flex-col sm:flex-row items-stretch gap-3">
+              <button
+                type="button"
+                onClick={() => setCardFlipped((f) => !f)}
+                className="flex-1 rounded-2xl p-5 text-left border cursor-pointer transition-transform active:scale-[0.99]"
+                style={{ background: theme.subtleBg, borderColor: theme.accent }}
+              >
+                <p className="text-[10.5px] uppercase tracking-wider font-semibold" style={{ color: theme.textMuted }}>
+                  {card.subject} · {cardFlipped ? 'Answer' : 'Question'} (tap to flip)
+                </p>
+                <p className="text-sm font-medium mt-2" style={{ color: theme.textPrimary }}>
+                  {cardFlipped ? card.a : card.q}
+                </p>
+              </button>
+              <div className="flex sm:flex-col gap-2 justify-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handlePracticeAward('flashcards', 10);
+                    setCardFlipped(false);
+                    setActiveCardIdx((i) => (i + 1) % offlineCards.length);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white cursor-pointer"
+                >
+                  Got it (+10 XP)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCardFlipped(false);
+                    setActiveCardIdx((i) => (i + 1) % offlineCards.length);
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-medium border cursor-pointer"
+                  style={{ borderColor: theme.subtleBorder, color: theme.textSecondary }}
+                >
+                  Next card
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOfflineCards((prev) => prev.filter((c) => c.id !== card.id));
+                    setCardFlipped(false);
+                  }}
+                  className="px-3 py-1.5 rounded-xl text-[11px] text-rose-500 cursor-pointer"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </section>
     </div>
   );
 }

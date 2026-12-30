@@ -1,8 +1,9 @@
-import { EventCategory, MoodType, PriorityType } from '../types/planner';
+import { EventCategory, MoodType, PageId, PriorityType } from '../types/planner';
 import { addDays, toDateKey } from './dates';
 
 export type QuickAddResult =
-  | { kind: 'water'; label: string }
+  | { kind: 'navigate'; page: PageId; label: string }
+  | { kind: 'water'; count: number; label: string }
   | { kind: 'study'; hours: number; label: string }
   | { kind: 'savings'; labelText: string; amount: number; label: string }
   | { kind: 'assignment'; title: string; subject: string; dueDate: string; label: string }
@@ -90,14 +91,47 @@ export function detectMoodFromText(text: string): MoodType | null {
   return null;
 }
 
-export function parseQuickAdd(raw: string, fallbackHour: number = 9): QuickAddResult | null {
+const NAV_TARGETS: Array<{ re: RegExp; page: PageId; label: string }> = [
+  { re: /^(?:open\s+|go to\s+)?(?:tasks?|calendar|events?|schedule)$/i, page: 'calendar', label: 'Open Calendar & Tasks' },
+  { re: /^(?:open\s+|go to\s+)?(?:money|budget|income|expenses?|bills?|wallet|finance|savings?)$/i, page: 'money', label: 'Open Money & Budget' },
+  { re: /^(?:open\s+|go to\s+)?(?:health|habits?|gym|sleep|steps|wellness|workout)$/i, page: 'health', label: 'Open Health & Habits' },
+  { re: /^(?:open\s+|go to\s+)?(?:goals?|plans?|vision|trips?|roadmap)$/i, page: 'plans', label: 'Open Goals & Plans' },
+  { re: /^(?:open\s+|go to\s+)?(?:study|garden|study garden|timer|focus|streak|forest)$/i, page: 'study', label: 'Open Study Garden' },
+  { re: /^(?:open\s+|go to\s+)?(?:archive|shelf|archive shelf|pdfs?|notes? archive)$/i, page: 'archive', label: 'Open Archive Shelf' },
+  { re: /^(?:open\s+|go to\s+)?(?:helper|study helper|exams?|assignments?|tutor)$/i, page: 'helper', label: 'Open Study Helper' },
+  { re: /^(?:open\s+|go to\s+)?(?:library|books?|reading|languages?)$/i, page: 'library', label: 'Open Library' },
+  { re: /^(?:open\s+|go to\s+)?(?:journal|diary|future|entries|reflections?)$/i, page: 'journal', label: 'Open Journal' },
+  { re: /^(?:open\s+|go to\s+)?(?:family|chores?|shopping|groceries|home)$/i, page: 'family', label: 'Open Family' },
+  { re: /^(?:open\s+|go to\s+)?(?:year|year dots|dots|pixels)$/i, page: 'year', label: 'Open Year Dots' },
+  { re: /^(?:open\s+|go to\s+)?(?:dashboard|today|home|overview)$/i, page: 'today', label: 'Open Today Dashboard' },
+];
+
+export function parseQuickAdd(raw: string, fallbackHour?: number): QuickAddResult | null {
   const input = raw.trim();
   if (!input) return null;
   const lower = input.toLowerCase();
 
-  // Water shortcut
+  // Direct section navigation shortcut: "money", "task", "goals", "open study", etc.
+  for (const nav of NAV_TARGETS) {
+    if (nav.re.test(lower)) {
+      return { kind: 'navigate', page: nav.page, label: nav.label };
+    }
+  }
+
+  // Water shortcut: "water", "2 water", "3 cups water", "add 2 glasses of water", "water 2"
+  const waterCountBefore = lower.match(/^(?:add\s+|log\s+|drink\s+|drank\s+)?(\d{1,2})\s*(?:glasses?|cups?|bottles?)?\s*(?:of\s+)?water$/i);
+  const waterCountAfter = lower.match(/^(?:\+?water|hydrate)\s*\+?(\d{1,2})$/i);
+  if (waterCountBefore || waterCountAfter) {
+    const rawCount = parseInt((waterCountBefore?.[1] || waterCountAfter?.[1] || '1'), 10);
+    const count = Math.max(1, Math.min(20, Number.isFinite(rawCount) ? rawCount : 1));
+    return {
+      kind: 'water',
+      count,
+      label: `+${count} glass${count === 1 ? '' : 'es'} of water`,
+    };
+  }
   if (/^(water|\+water|drink water|drank water|hydrate)$/i.test(lower)) {
-    return { kind: 'water', label: '+1 glass of water' };
+    return { kind: 'water', count: 1, label: '+1 glass of water' };
   }
 
   // Study hours shortcut: "study 1.5h" / "studied 2 hours" / "+1h study"
@@ -224,8 +258,11 @@ export function parseQuickAdd(raw: string, fallbackHour: number = 9): QuickAddRe
     }
   }
 
-  // Task with natural time parsing
-  let hour = Math.max(0, Math.min(23.5, Math.round(fallbackHour * 2) / 2));
+  // Task with natural time parsing (defaults to real current time)
+  const now = new Date();
+  const realHour = now.getHours() + now.getMinutes() / 60;
+  const baseHour = fallbackHour !== undefined ? fallbackHour : realHour;
+  let hour = Math.max(0, Math.min(23.75, Math.round(baseHour * 4) / 4));
   let cleanedTitle = input;
 
   const t12 = input.match(TIME_RE);

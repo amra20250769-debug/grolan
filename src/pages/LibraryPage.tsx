@@ -43,12 +43,24 @@ const SPINE_COLORS = [
   '#f59e0b', '#f082b4', '#2e9cca', '#27ae60', '#eab308', '#ec6a52',
 ];
 
-const SPANISH_CARDS = [
-  { es: 'La biblioteca está abierta hasta las nueve.', en: 'The library is open until nine.' },
-  { es: 'Hoy leo un capítulo con calma.', en: 'Today I am reading a chapter calmly.' },
-  { es: '¿Dónde está mi cuaderno amarillo?', en: 'Where is my yellow notebook?' },
-  { es: 'Mañana empezamos un proyecto nuevo.', en: 'Tomorrow we start a new project.' },
-];
+interface LangCard {
+  id: string;
+  phrase: string;
+  translation: string;
+  example?: string;
+  notes?: string;
+}
+
+interface LangCollection {
+  id: string;
+  name: string;
+  streak: number;
+  xp: number;
+  cards: LangCard[];
+}
+
+const LANGUAGES_KEY = 'grolan-languages-v1';
+const PAGES_HISTORY_KEY = 'grolan-pages-history-v1';
 
 const HEATMAP_BLUES = ['#e5e7eb', '#dbeafe', '#93c5fd', '#3b82f6', '#1d4ed8'];
 const WEEK_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -95,11 +107,39 @@ export function LibraryPage({ theme }: LibraryPageProps) {
   const [manualCoverUrl, setManualCoverUrl] = useState('');
   const [findingCover, setFindingCover] = useState(false);
 
-  // Spanish flashcards state
+  // Multi-language collections state (clean slate, user creates any language & vocab)
+  const [languages, setLanguages] = useState<LangCollection[]>(() => {
+    try {
+      const raw = localStorage.getItem(LANGUAGES_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [activeLangId, setActiveLangId] = useState<string>('');
+  const [newLangName, setNewLangName] = useState('');
+  const [showAddLang, setShowAddLang] = useState(false);
+  const [showAddCard, setShowAddCard] = useState(false);
+  const [newCardPhrase, setNewCardPhrase] = useState('');
+  const [newCardTranslation, setNewCardTranslation] = useState('');
+  const [newCardExample, setNewCardExample] = useState('');
+  const [newCardNotes, setNewCardNotes] = useState('');
   const [cardIdx, setCardIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
-  const [xp, setXp] = useState(0);
-  const [spanishStreak, setSpanishStreak] = useState(17);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LANGUAGES_KEY, JSON.stringify(languages));
+    } catch {
+      // ignore
+    }
+  }, [languages]);
+
+  const activeLang = useMemo(
+    () => languages.find((l) => l.id === activeLangId) || languages[0] || null,
+    [languages, activeLangId]
+  );
 
   // Drag reorder for Next up queue
   const [queueOrder, setQueueOrder] = useState<string[]>([]);
@@ -108,23 +148,33 @@ export function LibraryPage({ theme }: LibraryPageProps) {
   // Heatmap hover tooltip
   const [hoverDay, setHoverDay] = useState<{ dk: string; pages: number } | null>(null);
 
-  // Reading log bonus per day so +10 pages visually updates charts & heatmap
-  const [todayExtraPages, setTodayExtraPages] = useState<number>(() => {
+  // Reading pages history (real logged pages only, starts at 0)
+  const [pagesHistory, setPagesHistory] = useState<Record<string, number>>(() => {
     try {
-      const saved = localStorage.getItem(`grolan-pages-${todayKey}`);
-      return saved ? Number(saved) : 14;
-    } catch {
-      return 14;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(`grolan-pages-${todayKey}`, String(todayExtraPages));
+      const raw = localStorage.getItem(PAGES_HISTORY_KEY);
+      if (raw) return JSON.parse(raw);
+      const legacy = localStorage.getItem(`grolan-pages-${todayKey}`);
+      if (legacy) return { [todayKey]: Number(legacy) || 0 };
     } catch {
       // ignore
     }
-  }, [todayExtraPages, todayKey]);
+    return {};
+  });
+
+  const todayExtraPages = pagesHistory[todayKey] || 0;
+  const setTodayExtraPages = (updater: number | ((prev: number) => number)) => {
+    setPagesHistory((prev) => {
+      const cur = prev[todayKey] || 0;
+      const nextVal = typeof updater === 'function' ? updater(cur) : updater;
+      const next = { ...prev, [todayKey]: Math.max(0, nextVal) };
+      try {
+        localStorage.setItem(PAGES_HISTORY_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   // Active book currently reading
   const activeBook = useMemo(
@@ -136,9 +186,9 @@ export function LibraryPage({ theme }: LibraryPageProps) {
   const readingCount = data.books.filter((b) => b.status === 'reading').length;
   const wantCount = data.books.filter((b) => b.status === 'to_read').length;
 
-  // Annual reading goal (24 books visual matching screenshot)
+  // Annual reading goal (real finished books count)
   const yearGoal = 24;
-  const yearFinishedDisplay = Math.max(finishedCount, Math.min(23, finishedCount + 20));
+  const yearFinishedDisplay = Math.min(yearGoal, finishedCount);
   const booksLeftYear = Math.max(0, yearGoal - yearFinishedDisplay);
 
   const activePct = activeBook
@@ -153,37 +203,30 @@ export function LibraryPage({ theme }: LibraryPageProps) {
     return dt.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
   }, [estDaysLeft]);
 
-  // 14-day Pages a day bar chart
+  // 14-day Pages a day bar chart (real logged history only)
   const pages14Days = useMemo(() => {
-    const base = [24, 34, 18, 4, 38, 28, 22, 12, 35, 41, 18, 4, 31];
-    const items = [...base, todayExtraPages];
+    const items = Array.from({ length: 14 }, (_, idx) => {
+      const dk = addDays(todayKey, idx - 13);
+      return pagesHistory[dk] || 0;
+    });
     const total = items.reduce((a, b) => a + b, 0);
     return { items, total };
-  }, [todayExtraPages]);
+  }, [pagesHistory, todayKey]);
 
-  // Last 12 weeks heatmap (84 days: 12 cols × 7 rows)
+  // Last 12 weeks heatmap (real logged history only)
   const heatmapData = useMemo(() => {
     const days = Array.from({ length: 84 }, (_, idx) => {
       const dk = addDays(todayKey, idx - 83);
       const isToday = idx === 83;
-      const seed = (idx * 17 + 13) % 11;
-      const pages = isToday
-        ? todayExtraPages
-        : seed < 2
-          ? 0
-          : seed < 5
-            ? 12 + seed * 3
-            : seed < 8
-              ? 24 + seed * 2
-              : 40 + (seed % 3) * 6;
-      const level = pages === 0 ? 0 : pages < 18 ? 1 : pages < 28 ? 2 : pages < 38 ? 3 : 4;
+      const pages = pagesHistory[dk] || 0;
+      const level = pages === 0 ? 0 : pages < 15 ? 1 : pages < 25 ? 2 : pages < 40 ? 3 : 4;
       return { dk, pages, level, isToday };
     });
-    const best = Math.max(...days.map((d) => d.pages));
+    const best = Math.max(0, ...days.map((d) => d.pages));
     const daysRead = days.filter((d) => d.pages > 0).length;
-    const avg = Math.round(days.reduce((s, d) => s + d.pages, 0) / days.length);
+    const avg = daysRead > 0 ? Math.round(days.reduce((s, d) => s + d.pages, 0) / daysRead) : 0;
     return { days, best, daysRead, avg };
-  }, [todayKey, todayExtraPages]);
+  }, [todayKey, pagesHistory]);
 
   // Filtered shelf books
   const shelfBooks = useMemo(() => {
@@ -350,17 +393,80 @@ export function LibraryPage({ theme }: LibraryPageProps) {
     showToast(`Added "${manualTitle.trim()}" to your shelf`);
   };
 
+  const handleAddLanguage = () => {
+    const name = newLangName.trim();
+    if (!name) return;
+    const next: LangCollection = {
+      id: `lang-${Date.now()}`,
+      name,
+      streak: 0,
+      xp: 0,
+      cards: [],
+    };
+    setLanguages((prev) => [...prev, next]);
+    setActiveLangId(next.id);
+    setNewLangName('');
+    setShowAddLang(false);
+    setCardIdx(0);
+    setFlipped(false);
+    showToast(`Added "${name}" language collection`);
+  };
+
+  const handleDeleteLanguage = (id: string) => {
+    setLanguages((prev) => prev.filter((l) => l.id !== id));
+    if (activeLangId === id) setActiveLangId('');
+    setCardIdx(0);
+    setFlipped(false);
+    showToast('Language removed');
+  };
+
+  const handleAddCard = () => {
+    if (!activeLang || !newCardPhrase.trim() || !newCardTranslation.trim()) return;
+    const card: LangCard = {
+      id: `card-${Date.now()}`,
+      phrase: newCardPhrase.trim(),
+      translation: newCardTranslation.trim(),
+      example: newCardExample.trim() || undefined,
+      notes: newCardNotes.trim() || undefined,
+    };
+    setLanguages((prev) =>
+      prev.map((l) => (l.id === activeLang.id ? { ...l, cards: [...l.cards, card] } : l))
+    );
+    setNewCardPhrase('');
+    setNewCardTranslation('');
+    setNewCardExample('');
+    setNewCardNotes('');
+    setShowAddCard(false);
+    showToast(`Added flashcard to ${activeLang.name}`);
+  };
+
+  const handleDeleteCard = (cardId: string) => {
+    if (!activeLang) return;
+    setLanguages((prev) =>
+      prev.map((l) => (l.id === activeLang.id ? { ...l, cards: l.cards.filter((c) => c.id !== cardId) } : l))
+    );
+    setCardIdx(0);
+    setFlipped(false);
+  };
+
   const handleFlashcardAction = (gotIt: boolean) => {
+    if (!activeLang || activeLang.cards.length === 0) return;
     if (gotIt) {
-      setXp((x) => x + 10);
-      if (cardIdx === SPANISH_CARDS.length - 1) setSpanishStreak((s) => s + 1);
+      const completedRound = cardIdx >= activeLang.cards.length - 1;
+      setLanguages((prev) =>
+        prev.map((l) =>
+          l.id === activeLang.id
+            ? { ...l, xp: l.xp + 10, streak: completedRound ? l.streak + 1 : Math.max(l.streak, 1) }
+            : l
+        )
+      );
       showToast('+10 XP! Streak kept warm');
     }
     setFlipped(false);
-    setCardIdx((i) => (i + 1) % SPANISH_CARDS.length);
+    setCardIdx((i) => (i + 1) % activeLang.cards.length);
   };
 
-  const currentCard = SPANISH_CARDS[cardIdx];
+  const currentCard = activeLang && activeLang.cards.length > 0 ? activeLang.cards[cardIdx % activeLang.cards.length] : null;
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -390,7 +496,7 @@ export function LibraryPage({ theme }: LibraryPageProps) {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
         {/* Books this year (Matte Blue -> Teal -> Emerald) */}
         <section
-          className="lg:col-span-8 clay-tile p-5 text-white flex flex-col justify-between overflow-hidden min-h-[178px]"
+          className="lg:col-span-12 clay-tile p-5 text-white flex flex-col justify-between overflow-hidden min-h-[178px]"
           style={{
             background: 'linear-gradient(125deg, #2d7be8 0%, #2b89c4 56%, #1e9e77 100%)',
           }}
@@ -441,28 +547,6 @@ export function LibraryPage({ theme }: LibraryPageProps) {
           </div>
         </section>
 
-        {/* Spanish Streak Card (Matte Coral Orange) */}
-        <section
-          className="lg:col-span-4 clay-tile clay-matte-orange p-5 text-white flex flex-col justify-between min-h-[178px]"
-        >
-          <span className="flex items-center gap-1.5 text-[14.5px] font-medium">
-            <Flame className="w-4 h-4" />
-            Spanish
-          </span>
-
-          <div className="flex items-center justify-between gap-2 my-1">
-            <div className="flex items-end gap-2.5">
-              <DotMatrix value={spanishStreak} dotSize={4.2} gap={2} color="#ffffff" />
-              <div className="text-[12px] leading-tight pb-0.5 opacity-95">
-                <p>days</p>
-                <p>in a row</p>
-              </div>
-            </div>
-            <FlameBillBuddy className="w-12 h-14 shrink-0" />
-          </div>
-
-          <p className="text-[12px] font-medium opacity-95">One lesson keeps it going</p>
-        </section>
       </div>
 
       {/* ================================================================= */}
@@ -645,104 +729,6 @@ export function LibraryPage({ theme }: LibraryPageProps) {
           </div>
         </section>
       </div>
-
-      {/* ================================================================= */}
-      {/* THIRD ROW (Screenshot 3): Spanish Flip Card                       */}
-      {/* ================================================================= */}
-      <section className="grolan-card p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-[18px] font-normal flex items-center gap-2" style={{ color: theme.textPrimary }}>
-              <Languages className="w-4 h-4 text-rose-500" />
-              Spanish
-            </h2>
-            <p className="text-[12px] mt-0.5 tabular-nums" style={{ color: theme.textMuted }}>
-              Lesson 34 · card {cardIdx + 1} of {SPANISH_CARDS.length} · {xp} xp
-            </p>
-          </div>
-          <span className="px-3 py-1 rounded-full text-[11.5px] font-medium bg-[#fde8e3] text-[#c53b27] flex items-center gap-1 tabular-nums">
-            <Flame className="w-3 h-3" />
-            {spanishStreak}d
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-          {/* Interactive Flip Card */}
-          <button
-            type="button"
-            onClick={() => setFlipped((f) => !f)}
-            className="lg:col-span-6 rounded-2xl p-6 text-left text-white min-h-[146px] flex flex-col justify-between cursor-pointer transition-transform hover:scale-[1.01] active:scale-[0.99]"
-            style={{
-              background: flipped
-                ? 'linear-gradient(135deg, #6d5ce7 0%, #a855f7 100%)'
-                : 'linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)',
-              boxShadow: '0 16px 32px -18px rgba(109, 92, 231, 0.52)',
-            }}
-          >
-            <div className="flex items-center justify-between text-[10.5px] tracking-[0.12em] uppercase opacity-80 font-semibold">
-              <span>{flipped ? 'Answer' : 'Phrase'}</span>
-              <span>{flipped ? 'Tap to hide' : 'Tap to reveal'}</span>
-            </div>
-            <p className="text-[20px] sm:text-[22px] font-normal leading-snug my-2">
-              {flipped ? currentCard.en : currentCard.es}
-            </p>
-            <p className="text-[11.5px] opacity-85 text-right">
-              {flipped ? 'Did you get it?' : currentCard.en.slice(0, 12) + '...'}
-            </p>
-          </button>
-
-          {/* Buttons & This Week Streak */}
-          <div className="lg:col-span-6 space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => handleFlashcardAction(false)}
-                className="py-2.5 px-4 rounded-full text-[13.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-                style={{
-                  background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f5f6f9',
-                  color: theme.textPrimary,
-                }}
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Again
-              </button>
-              <button
-                type="button"
-                onClick={() => handleFlashcardAction(true)}
-                className="py-2.5 px-4 rounded-full text-[13.5px] font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer transition-transform active:scale-95"
-                style={{ background: '#dc442f' }}
-              >
-                <Check className="w-4 h-4" />
-                Got it
-              </button>
-            </div>
-
-            <div>
-              <p className="text-[11px] font-medium tracking-[0.1em] uppercase mb-2" style={{ color: theme.textMuted }}>
-                This week
-              </p>
-              <div className="flex items-center justify-between gap-2">
-                {WEEK_LETTERS.map((l, idx) => (
-                  <span
-                    key={idx}
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-[11.5px] font-medium"
-                    style={
-                      idx === 0
-                        ? { border: '1.8px solid #dc442f', background: '#fdeae7', color: '#dc442f' }
-                        : {
-                            background: theme.isDark ? 'rgba(255,255,255,0.06)' : '#f5f6fa',
-                            color: theme.textMuted,
-                          }
-                    }
-                  >
-                    {idx === 0 ? <Flame className="w-3.5 h-3.5" /> : l}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
 
       {/* ================================================================= */}
       {/* FOURTH ROW (Screenshot 3): Illustrated Colorful Bookshelf         */}

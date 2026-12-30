@@ -1,60 +1,92 @@
+import {
+  BADGE_CATALOG,
+  BadgeCategory,
+  BadgeMascot,
+  BadgeTier,
+  getLevelFromXp,
+  LEVEL_REWARDS,
+  LEVEL_TITLES_50,
+} from './studyBadges';
+
 export interface StudyBadge {
   id: string;
   title: string;
   desc: string;
   color: string;
+  category: BadgeCategory;
+  tier: BadgeTier;
+  mascot: BadgeMascot;
   unlocked: boolean;
+}
+
+export interface PassHistoryEntry {
+  id: string;
+  date: string;
+  kind: 'earned' | 'used' | 'auto_used' | 'reset';
+  note: string;
+  balanceAfter: number;
 }
 
 export interface StudyProgressState {
   xp: number;
   streakDays: number;
+  longestStreak: number;
   restPasses: number;
   lastStudyDate: string;
   lastCheckedDate: string;
+  processedDates: string[];
   streakMilestoneAwarded: number;
   pendingMissedPrompt: boolean;
   comebackMessage: string | null;
   sessionsCompleted: number;
   assignmentsCompleted: number;
   archiveNotesSaved: number;
+  passHistory: PassHistoryEntry[];
+  claimedLevelRewards: number[];
+  xpMultiplier: number; // 1.0 base + unlocked level bonuses
+  earnChallengeDate: string; // tracks daily earn-pass challenge claim
 }
 
-const STORAGE_KEY = 'grolan_study_progress_v1';
-
-export const LEVEL_TITLES = [
-  'Sprout Learner',
-  'Page Seeker',
-  'Notebook Explorer',
-  'Focus Builder',
-  'Deep Scholar',
-  'Knowledge Weaver',
-  'Dean of Calm',
-  'Grand Archivist',
-];
+const STORAGE_KEY = 'grolan_study_progress_v2';
+export const LEVEL_TITLES = LEVEL_TITLES_50;
+export const MISSED_DAY_XP_PENALTY = 50;
 
 export function getLevelInfo(xp: number) {
-  const safeXp = Math.max(0, xp);
-  const level = Math.floor(safeXp / 150) + 1;
-  const xpIntoLevel = safeXp % 150;
-  const xpForNext = 150;
-  const title = LEVEL_TITLES[Math.min(LEVEL_TITLES.length - 1, level - 1)];
-  return { level, xpIntoLevel, xpForNext, title, pct: Math.round((xpIntoLevel / xpForNext) * 100) };
+  return getLevelFromXp(xp);
 }
 
-export function computeBadges(state: StudyProgressState): StudyBadge[] {
-  return [
-    { id: 'first-xp', title: 'First Spark', desc: 'Earn your first 20 XP', color: '#f59e0b', unlocked: state.xp >= 20 },
-    { id: 'timer-1', title: 'Deep Focus', desc: 'Finish a study timer', color: '#8b5cf6', unlocked: state.sessionsCompleted >= 1 },
-    { id: 'timer-5', title: 'Flow Master', desc: 'Finish 5 study sessions', color: '#6366f1', unlocked: state.sessionsCompleted >= 5 },
-    { id: 'streak-3', title: '3-Day Habit', desc: 'Study 3 days in a row', color: '#10b981', unlocked: state.streakDays >= 3 },
-    { id: 'streak-7', title: 'Rest Pass Earner', desc: 'Hit a 7-day study streak', color: '#ec4899', unlocked: state.streakDays >= 7 || state.restPasses >= 1 },
-    { id: 'xp-300', title: 'Rising Scholar', desc: 'Reach 300 total XP', color: '#0ea5e9', unlocked: state.xp >= 300 },
-    { id: 'xp-600', title: 'Golden Mind', desc: 'Reach 600 total XP', color: '#eab308', unlocked: state.xp >= 600 },
-    { id: 'notes-3', title: 'Curator', desc: 'Save 3 archive notes', color: '#14b8a6', unlocked: state.archiveNotesSaved >= 3 },
-    { id: 'tasks-3', title: 'Quest Crusher', desc: 'Finish 3 deadlines', color: '#f97316', unlocked: state.assignmentsCompleted >= 3 },
-    { id: 'pass-hold', title: 'Balanced Life', desc: 'Hold a Rest Pass token', color: '#a855f7', unlocked: state.restPasses >= 1 },
-  ];
+export function computeBadges(
+  state: StudyProgressState,
+  extra?: { totalStudyHours?: number; activeDaysCount?: number }
+): StudyBadge[] {
+  const levelInfo = getLevelFromXp(state.xp);
+  const passesUsedTotal = state.passHistory.filter((h) => h.kind === 'used' || h.kind === 'auto_used').length;
+  const passesEarnedTotal = state.passHistory.filter((h) => h.kind === 'earned').length;
+  const metrics = {
+    xp: state.xp,
+    level: levelInfo.level,
+    streakDays: state.streakDays,
+    longestStreak: state.longestStreak,
+    totalStudyHours: extra?.totalStudyHours || 0,
+    sessionsCompleted: state.sessionsCompleted,
+    assignmentsCompleted: state.assignmentsCompleted,
+    archiveNotesSaved: state.archiveNotesSaved,
+    restPasses: state.restPasses,
+    passesUsedTotal,
+    passesEarnedTotal,
+    activeDaysCount: extra?.activeDaysCount || Math.max(state.streakDays, state.longestStreak),
+    claimedRewardsCount: state.claimedLevelRewards?.length || 0,
+  };
+  return BADGE_CATALOG.map((b) => ({
+    id: b.id,
+    title: b.title,
+    desc: b.desc,
+    color: b.color,
+    category: b.category,
+    tier: b.tier,
+    mascot: b.mascot,
+    unlocked: b.check(metrics),
+  }));
 }
 
 function diffDays(older: string, newer: string): number {
@@ -65,40 +97,100 @@ function diffDays(older: string, newer: string): number {
   return Math.round((t2 - t1) / 86400000);
 }
 
-export function loadStudyProgress(todayKey: string): StudyProgressState {
-  const fallback: StudyProgressState = {
-    xp: 220,
-    streakDays: 6,
-    restPasses: 1,
-    lastStudyDate: todayKey,
+export function createEmptyStudyProgress(todayKey: string): StudyProgressState {
+  return {
+    xp: 0,
+    streakDays: 0,
+    longestStreak: 0,
+    restPasses: 0,
+    lastStudyDate: '',
     lastCheckedDate: todayKey,
+    processedDates: [],
     streakMilestoneAwarded: 0,
     pendingMissedPrompt: false,
     comebackMessage: null,
-    sessionsCompleted: 2,
-    assignmentsCompleted: 1,
-    archiveNotesSaved: 1,
+    sessionsCompleted: 0,
+    assignmentsCompleted: 0,
+    archiveNotesSaved: 0,
+    passHistory: [],
+    claimedLevelRewards: [],
+    xpMultiplier: 1,
+    earnChallengeDate: '',
   };
+}
+
+export function loadStudyProgress(todayKey: string): StudyProgressState {
+  const fallback = createEmptyStudyProgress(todayKey);
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       saveStudyProgress(fallback);
       return fallback;
     }
-    const parsed: StudyProgressState = { ...fallback, ...JSON.parse(raw) };
-    // Check if the user missed a day since last login
-    if (parsed.lastCheckedDate && parsed.lastCheckedDate !== todayKey) {
-      const gap = diffDays(parsed.lastStudyDate || todayKey, todayKey);
+    const rawObj = JSON.parse(raw);
+    const parsed: StudyProgressState = {
+      ...fallback,
+      ...rawObj,
+      passHistory: Array.isArray(rawObj?.passHistory) ? rawObj.passHistory : [],
+      processedDates: Array.isArray(rawObj?.processedDates) ? rawObj.processedDates : [],
+      claimedLevelRewards: Array.isArray(rawObj?.claimedLevelRewards) ? rawObj.claimedLevelRewards : [],
+      xpMultiplier: typeof rawObj?.xpMultiplier === 'number' && rawObj.xpMultiplier >= 1 ? rawObj.xpMultiplier : 1,
+      earnChallengeDate: typeof rawObj?.earnChallengeDate === 'string' ? rawObj.earnChallengeDate : '',
+      pendingMissedPrompt: false,
+    };
+
+    // Automatic missed-day Rest Pass consumption & penalty when opening the app on a new day
+    if (
+      parsed.lastStudyDate &&
+      parsed.lastCheckedDate &&
+      parsed.lastCheckedDate !== todayKey &&
+      !parsed.processedDates.includes(todayKey)
+    ) {
+      const gap = diffDays(parsed.lastStudyDate, todayKey);
       parsed.lastCheckedDate = todayKey;
+      parsed.processedDates = [...parsed.processedDates.slice(-60), todayKey];
+
       if (gap >= 2) {
-        if (parsed.restPasses > 0) {
-          parsed.pendingMissedPrompt = true;
-        } else {
-          // Lighthearted comeback quest penalty when no rest pass is left
-          parsed.xp = Math.max(0, parsed.xp - 25);
+        const missedDays = gap - 1;
+        const passesToConsume = Math.min(parsed.restPasses, missedDays);
+        const uncoveredDays = missedDays - passesToConsume;
+        const entries: PassHistoryEntry[] = [];
+
+        if (passesToConsume > 0) {
+          parsed.restPasses = Math.max(0, parsed.restPasses - passesToConsume);
+          // Protect streak up to the last covered missed day
+          entries.push({
+            id: `ph-auto-${Date.now()}`,
+            date: todayKey,
+            kind: 'auto_used',
+            note: `Auto-used ${passesToConsume} Rest Pass${passesToConsume === 1 ? '' : 'es'} for ${missedDays} missed day${missedDays === 1 ? '' : 's'}`,
+            balanceAfter: parsed.restPasses,
+          });
+        }
+
+        if (uncoveredDays > 0) {
+          const penaltyXp = Math.min(parsed.xp, uncoveredDays * MISSED_DAY_XP_PENALTY);
+          parsed.xp = Math.max(0, parsed.xp - penaltyXp);
           parsed.streakDays = 0;
           parsed.streakMilestoneAwarded = 0;
-          parsed.comebackMessage = 'Missed a day with no Rest Pass (-25 XP). Complete a quick 15m comeback session to earn it back!';
+          entries.unshift({
+            id: `ph-pen-${Date.now() + 1}`,
+            date: todayKey,
+            kind: 'reset',
+            note: `Penalty: -${penaltyXp} XP & streak reset (${uncoveredDays} uncovered missed day${uncoveredDays === 1 ? '' : 's'})`,
+            balanceAfter: parsed.restPasses,
+          });
+          parsed.comebackMessage =
+            passesToConsume > 0
+              ? `Auto-used ${passesToConsume} Rest Pass${passesToConsume === 1 ? '' : 'es'}, then ran out: -${penaltyXp} XP & streak reset for ${uncoveredDays} missed day${uncoveredDays === 1 ? '' : 's'}.`
+              : `Missed ${uncoveredDays} day${uncoveredDays === 1 ? '' : 's'} with no Rest Pass! Penalty applied: -${penaltyXp} XP & streak reset.`;
+        } else if (passesToConsume > 0) {
+          parsed.lastStudyDate = todayKey;
+          parsed.comebackMessage = `Auto-used ${passesToConsume} Rest Pass${passesToConsume === 1 ? '' : 'es'} to protect your ${parsed.streakDays}-day streak while you were away!`;
+        }
+
+        if (entries.length > 0) {
+          parsed.passHistory = [...entries, ...parsed.passHistory].slice(0, 60);
         }
       }
       saveStudyProgress(parsed);
@@ -119,24 +211,42 @@ export function saveStudyProgress(state: StudyProgressState): void {
 
 export function awardStudyXp(
   amount: number,
-  kind: 'study' | 'session' | 'assignment' | 'notes',
+  kind: 'study' | 'session' | 'assignment' | 'notes' | 'exam' | 'mcq' | 'flashcards' | 'quiz' | 'matching' | 'explanation' | 'written',
   todayKey: string
-): { state: StudyProgressState; earnedPass: boolean } {
+): { state: StudyProgressState; earnedPass: boolean; gainedXp: number } {
   const current = loadStudyProgress(todayKey);
-  const gap = current.lastStudyDate ? diffDays(current.lastStudyDate, todayKey) : 0;
+  const gap = current.lastStudyDate ? diffDays(current.lastStudyDate, todayKey) : 99;
   let nextStreak = current.streakDays;
-  if (gap === 1) nextStreak += 1;
-  else if (gap >= 2 && !current.pendingMissedPrompt) nextStreak = 1;
-  else if (nextStreak === 0) nextStreak = 1;
+  if (!current.lastStudyDate) nextStreak = 1;
+  else if (gap === 0) nextStreak = Math.max(1, nextStreak);
+  else if (gap === 1) nextStreak += 1;
+  else if (gap >= 2) nextStreak = 1;
+
+  const mult = Math.max(1, current.xpMultiplier || 1);
+  const gainedXp = Math.max(1, Math.round(amount * mult));
 
   const nextMilestone = Math.floor(nextStreak / 7);
   const earnedPass = nextMilestone > current.streakMilestoneAwarded;
+  const nextBalance = current.restPasses + (earnedPass ? 1 : 0);
+  const nextHistory: PassHistoryEntry[] = earnedPass
+    ? [
+        {
+          id: `ph-${Date.now()}`,
+          date: todayKey,
+          kind: 'earned',
+          note: `Earned for ${nextStreak}-day study streak`,
+          balanceAfter: nextBalance,
+        },
+        ...current.passHistory.slice(0, 59),
+      ]
+    : current.passHistory;
 
   const next: StudyProgressState = {
     ...current,
-    xp: current.xp + amount,
+    xp: Math.max(0, current.xp + gainedXp),
     streakDays: nextStreak,
-    restPasses: current.restPasses + (earnedPass ? 1 : 0),
+    longestStreak: Math.max(current.longestStreak, nextStreak),
+    restPasses: nextBalance,
     streakMilestoneAwarded: Math.max(current.streakMilestoneAwarded, nextMilestone),
     lastStudyDate: todayKey,
     lastCheckedDate: todayKey,
@@ -144,21 +254,98 @@ export function awardStudyXp(
     sessionsCompleted: current.sessionsCompleted + (kind === 'session' ? 1 : 0),
     assignmentsCompleted: current.assignmentsCompleted + (kind === 'assignment' ? 1 : 0),
     archiveNotesSaved: current.archiveNotesSaved + (kind === 'notes' ? 1 : 0),
+    passHistory: nextHistory,
   };
   saveStudyProgress(next);
-  return { state: next, earnedPass };
+  return { state: next, earnedPass, gainedXp };
 }
 
-export function useRestPass(todayKey: string): StudyProgressState {
+/** Redeem 1 or more Rest Passes (tears exact count from balance). */
+export function useRestPass(
+  todayKey: string,
+  note?: string,
+  count = 1
+): StudyProgressState {
   const current = loadStudyProgress(todayKey);
-  if (current.restPasses <= 0) return current;
+  const toUse = Math.max(1, Math.min(current.restPasses, Math.floor(count)));
+  if (current.restPasses <= 0 || toUse <= 0) return current;
+
+  const nextBalance = Math.max(0, current.restPasses - toUse);
+  const entry: PassHistoryEntry = {
+    id: `ph-${Date.now()}`,
+    date: todayKey,
+    kind: 'used',
+    note: note || `Tore ${toUse} Rest Pass${toUse === 1 ? '' : 'es'} to rest guilt-free`,
+    balanceAfter: nextBalance,
+  };
   const next: StudyProgressState = {
     ...current,
-    restPasses: current.restPasses - 1,
+    restPasses: nextBalance,
     lastStudyDate: todayKey,
     lastCheckedDate: todayKey,
     pendingMissedPrompt: false,
     comebackMessage: null,
+    passHistory: [entry, ...current.passHistory.slice(0, 59)],
+  };
+  saveStudyProgress(next);
+  return next;
+}
+
+/** Claim a Rest Pass earned from completing the daily Earn-a-Pass challenge (1h+ studied today). */
+export function claimDailyEarnedPass(todayKey: string, todayHours: number): StudyProgressState | null {
+  const current = loadStudyProgress(todayKey);
+  if (todayHours < 1 || current.earnChallengeDate === todayKey) return null;
+  const nextBalance = current.restPasses + 1;
+  const entry: PassHistoryEntry = {
+    id: `ph-earn-${Date.now()}`,
+    date: todayKey,
+    kind: 'earned',
+    note: 'Earned via 1h+ daily focus challenge',
+    balanceAfter: nextBalance,
+  };
+  const next: StudyProgressState = {
+    ...current,
+    restPasses: nextBalance,
+    earnChallengeDate: todayKey,
+    passHistory: [entry, ...current.passHistory.slice(0, 59)],
+  };
+  saveStudyProgress(next);
+  return next;
+}
+
+/** Claim a milestone prize unlocked by reaching a level. */
+export function claimLevelReward(level: number, todayKey: string): StudyProgressState | null {
+  const current = loadStudyProgress(todayKey);
+  const reward = LEVEL_REWARDS.find((r) => r.level === level);
+  if (!reward) return null;
+  const info = getLevelFromXp(current.xp);
+  if (info.level < level) return null;
+  if (current.claimedLevelRewards.includes(level)) return null;
+
+  const nextPasses = current.restPasses + (reward.restPassBonus || 0);
+  const nextXp = current.xp + (reward.xpBonus || 0);
+  const nextMult = Math.round(((current.xpMultiplier || 1) + (reward.xpMultiplierAdd || 0)) * 100) / 100;
+
+  const nextHistory: PassHistoryEntry[] = reward.restPassBonus
+    ? [
+        {
+          id: `ph-lvl-${Date.now()}`,
+          date: todayKey,
+          kind: 'earned',
+          note: `Level ${level} Prize: +${reward.restPassBonus} Rest Pass${reward.restPassBonus === 1 ? '' : 'es'}`,
+          balanceAfter: nextPasses,
+        },
+        ...current.passHistory.slice(0, 59),
+      ]
+    : current.passHistory;
+
+  const next: StudyProgressState = {
+    ...current,
+    xp: nextXp,
+    restPasses: nextPasses,
+    xpMultiplier: nextMult,
+    claimedLevelRewards: [...current.claimedLevelRewards, level],
+    passHistory: nextHistory,
   };
   saveStudyProgress(next);
   return next;
@@ -166,15 +353,53 @@ export function useRestPass(todayKey: string): StudyProgressState {
 
 export function skipRestPass(todayKey: string): StudyProgressState {
   const current = loadStudyProgress(todayKey);
+  const penaltyXp = Math.min(current.xp, MISSED_DAY_XP_PENALTY);
   const next: StudyProgressState = {
     ...current,
-    xp: Math.max(0, current.xp - 25),
+    xp: Math.max(0, current.xp - penaltyXp),
     streakDays: 0,
     streakMilestoneAwarded: 0,
     lastCheckedDate: todayKey,
     pendingMissedPrompt: false,
-    comebackMessage: 'Rest Pass saved! (-25 XP comeback quest). Finish a quick session to bounce right back!',
+    comebackMessage: `Rest Pass saved, penalty applied (-${penaltyXp} XP & streak reset). Complete a session to rebuild!`,
   };
   saveStudyProgress(next);
   return next;
+}
+
+export function addBonusRestPassForTesting(todayKey: string): StudyProgressState {
+  const current = loadStudyProgress(todayKey);
+  const nextBalance = current.restPasses + 1;
+  const entry: PassHistoryEntry = {
+    id: `ph-${Date.now()}`,
+    date: todayKey,
+    kind: 'earned',
+    note: 'Bonus pass added',
+    balanceAfter: nextBalance,
+  };
+  const next: StudyProgressState = {
+    ...current,
+    restPasses: nextBalance,
+    passHistory: [entry, ...current.passHistory.slice(0, 59)],
+  };
+  saveStudyProgress(next);
+  return next;
+}
+
+export function computeLongestStreakFromDates(dateHoursMap: Record<string, number>): number {
+  const activeDates = Object.keys(dateHoursMap)
+    .filter((k) => (dateHoursMap[k] || 0) > 0)
+    .sort();
+  if (activeDates.length === 0) return 0;
+  let longest = 1;
+  let run = 1;
+  for (let i = 1; i < activeDates.length; i++) {
+    if (diffDays(activeDates[i - 1], activeDates[i]) === 1) {
+      run++;
+      if (run > longest) longest = run;
+    } else if (diffDays(activeDates[i - 1], activeDates[i]) > 1) {
+      run = 1;
+    }
+  }
+  return longest;
 }

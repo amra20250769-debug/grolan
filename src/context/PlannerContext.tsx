@@ -49,8 +49,8 @@ import {
 import { parseQuickAdd } from '../lib/quickAdd';
 import { lookupTopBookMatch } from '../lib/bookSearch';
 
-const STORAGE_KEY = 'grolan-planner-state-v2';
-const EXTRAS_KEY = 'grolan-extras-v2';
+const STORAGE_KEY = 'grolan-planner-state-v3';
+const EXTRAS_KEY = 'grolan-extras-v3';
 
 function loadExtras(): Partial<Pick<PlannerData, 'studyByDate' | 'gratitudeByDate' | 'yearMoods' | 'calendarStickers'> & { settings: Partial<PlannerSettings> }> {
   if (typeof window === 'undefined') return {};
@@ -66,7 +66,7 @@ function loadLocalData(): PlannerData {
   const sample = createSampleData();
   if (typeof window === 'undefined') return sample;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('sunny-planner-state-v1');
+    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return sample;
     const parsed = JSON.parse(raw) as Partial<PlannerData>;
     return {
@@ -186,10 +186,24 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const [cloudHasData, setCloudHasData] = useState(false);
   const [activePage, setActivePage] = useState<PageId>('today');
-  const [dialHour, setDialHour] = useState<number>(() => {
+  const [dialHour, setDialHourState] = useState<number>(() => {
     const now = new Date();
     return now.getHours() + now.getMinutes() / 60;
   });
+  const dialResetTimerRef = useRef<number | null>(null);
+  const setDialHour = useCallback((hour: number) => {
+    setDialHourState(hour);
+    if (dialResetTimerRef.current) window.clearTimeout(dialResetTimerRef.current);
+    dialResetTimerRef.current = window.setTimeout(() => {
+      const now = new Date();
+      setDialHourState(now.getHours() + now.getMinutes() / 60);
+    }, 60_000);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (dialResetTimerRef.current) window.clearTimeout(dialResetTimerRef.current);
+    };
+  }, []);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimer = useRef<number | null>(null);
   const todayKey = useMemo(() => toDateKey(), []);
@@ -1363,11 +1377,14 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
 
   const runQuickAdd = useCallback(
     (text: string): boolean => {
-      const parsed = parseQuickAdd(text, dialHour);
+      const parsed = parseQuickAdd(text);
       if (!parsed) return false;
-      if (parsed.kind === 'water') {
-        incrementWater(todayKey, 1);
-        showToast('Logged +1 glass of water');
+      if (parsed.kind === 'navigate') {
+        setActivePage(parsed.page);
+        showToast(parsed.label);
+      } else if (parsed.kind === 'water') {
+        incrementWater(todayKey, parsed.count);
+        showToast(`Logged +${parsed.count} glass${parsed.count === 1 ? '' : 'es'} of water`);
       } else if (parsed.kind === 'study') {
         adjustStudyHours(todayKey, parsed.hours);
         showToast(`Grew Study Tree by +${parsed.hours}h`);
@@ -1379,6 +1396,7 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
         showToast(parsed.label);
       } else if (parsed.kind === 'mood') {
         updateHealthLog(todayKey, { mood: parsed.mood });
+        setYearMood(todayKey, parsed.mood);
         showToast(`Updated mood to ${parsed.mood}`);
       } else if (parsed.kind === 'transaction') {
         addTransaction({ title: parsed.title, amount: parsed.amount, type: parsed.txType, category: parsed.category, date: todayKey });
@@ -1438,8 +1456,9 @@ export function PlannerProvider({ children }: { children: ReactNode }) {
       addTransaction,
       adjustStudyHours,
       data.familyMembers,
-      dialHour,
       incrementWater,
+      setActivePage,
+      setYearMood,
       showToast,
       todayKey,
       updateHealthLog,

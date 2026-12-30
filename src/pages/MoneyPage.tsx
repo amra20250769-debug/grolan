@@ -13,6 +13,7 @@ import {
   Sparkles,
   Trash2,
   TrendingDown,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -60,15 +61,24 @@ interface BillDef {
   recurring: boolean;
 }
 
-const DEFAULT_BILLS: BillDef[] = [
-  { id: 'rent', name: 'Rent', amount: 1250, inDays: 4, badge: 'R', badgeBg: '#e4e8fb', badgeText: '#3f51b5', recurring: false },
-  { id: 'gym', name: 'Gym', amount: 39, inDays: 6, badge: 'G', badgeBg: '#ffe2e2', badgeText: '#c53030', recurring: true },
-  { id: 'cloud', name: 'Cloud storage', amount: 3, inDays: 12, badge: 'C', badgeBg: '#efe4fc', badgeText: '#7e22ce', recurring: true },
-  { id: 'internet', name: 'Internet', amount: 45, inDays: 17, badge: 'I', badgeBg: '#e0e7ff', badgeText: '#4338ca', recurring: false },
-  { id: 'phone', name: 'Phone', amount: 28, inDays: 24, badge: 'P', badgeBg: '#dbeafe', badgeText: '#0369a1', recurring: false },
-  { id: 'spotify', name: 'Spotify', amount: 11, inDays: 27, badge: 'S', badgeBg: '#dcfce7', badgeText: '#15803d', recurring: true },
-  { id: 'electric', name: 'Electricity', amount: 64, inDays: 30, badge: 'E', badgeBg: '#fef3c7', badgeText: '#b45309', recurring: false },
-];
+const DEFAULT_BILLS: BillDef[] = [];
+
+interface IncomeEntry {
+  id: string;
+  name: string;
+  amount: number;
+  currency: string;
+  source: string;
+  frequency: 'monthly' | 'weekly' | 'biweekly' | 'once';
+  date: string;
+}
+
+interface BudgetAllocation {
+  id: string;
+  category: string;
+  amount: number;
+  color: string;
+}
 
 interface JarState {
   id: string;
@@ -83,11 +93,63 @@ interface JarState {
   planLink?: boolean;
 }
 
-const INITIAL_JARS: JarState[] = [
-  { id: 'bali', title: 'Bali trip', subtitle: '3 mo to go · Mar 2027', target: 3200, saved: 2150, monthly: 350, color: '#2ea8f5', soft: '#e8f5ff', lidColor: '#258cf0', planLink: true },
-  { id: 'laptop', title: 'New laptop', subtitle: '6 mo to go · Jun 2027', target: 1800, saved: 640, monthly: 200, color: '#8b5cf6', soft: '#f2ecff', lidColor: '#7c3aed' },
-  { id: 'rainy', title: 'Rainy-day fund', subtitle: '3 mo to go · Mar 2027', target: 6000, saved: 4890, monthly: 400, color: '#10b981', soft: '#e6f9f0', lidColor: '#0f9a6d' },
+const INITIAL_JARS: JarState[] = [];
+const BILLS_KEY = 'grolan-money-bills-v1';
+const INCOMES_KEY = 'grolan-money-incomes-v1';
+const ALLOC_KEY = 'grolan-money-allocations-v1';
+const FX_KEY = 'grolan-money-fx-v1';
+
+interface FixedCurrencySettings {
+  displayCurrency: string;
+}
+
+const DEFAULT_FX: FixedCurrencySettings = { displayCurrency: 'USD' };
+
+const CURRENCY_OPTIONS = [
+  { code: 'USD', label: 'USD ($)' },
+  { code: 'LKR', label: 'LKR (Rs)' },
+  { code: 'EUR', label: 'EUR (€)' },
+  { code: 'GBP', label: 'GBP (£)' },
+  { code: 'INR', label: 'INR (₹)' },
 ];
+
+function currencyPrefix(cur: string): string {
+  switch (cur) {
+    case 'LKR': return 'Rs ';
+    case 'EUR': return '€';
+    case 'GBP': return '£';
+    case 'INR': return '₹';
+    default: return '$';
+  }
+}
+
+function getJarSteps(cur: string) {
+  switch (cur) {
+    case 'LKR':
+      return { tap: 100, mid: 500, big: 1000, defaultTarget: 50000, defaultMonthly: 5000, coinLabel: '100' };
+    case 'INR':
+      return { tap: 50, mid: 250, big: 500, defaultTarget: 25000, defaultMonthly: 2500, coinLabel: '50' };
+    default:
+      return { tap: 1, mid: 10, big: 50, defaultTarget: 1000, defaultMonthly: 100, coinLabel: '1' };
+  }
+}
+
+function formatFixedAmount(amount: number, cur: string): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  const isWhole = cur === 'LKR' || cur === 'INR' || Math.abs(safe - Math.round(safe)) < 0.005;
+  const formatted = isWhole
+    ? Math.round(safe).toLocaleString()
+    : (Math.round(safe * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${currencyPrefix(cur)}${formatted}`;
+}
+
+function formatShortTick(amount: number, cur: string): string {
+  const prefix = currencyPrefix(cur);
+  if (amount >= 1_000_000) return `${prefix}${(amount / 1_000_000).toFixed(1)}M`;
+  if (amount >= 1000) return `${prefix}${(amount / 1000).toFixed(amount >= 10_000 ? 0 : 1)}k`;
+  return `${prefix}${Math.round(amount)}`;
+}
+const ALLOC_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#ef4444', '#06b6d4'];
 
 export function MoneyPage({ theme }: MoneyPageProps) {
   const {
@@ -159,39 +221,152 @@ export function MoneyPage({ theme }: MoneyPageProps) {
     }
   }, [jars]);
 
-  const budget = Math.max(200, data.settings.monthlyBudget || 2400);
-  const dailyBudget = Math.max(20, Math.round(budget / 30));
+  // Editable Bills & Subscriptions state (clean slate)
+  const [bills, setBills] = useState<(BillDef & { archived?: boolean })[]>(() => {
+    try {
+      const raw = localStorage.getItem(BILLS_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return DEFAULT_BILLS;
+  });
+  const [showBillForm, setShowBillForm] = useState(false);
+  const [billName, setBillName] = useState('');
+  const [billAmount, setBillAmount] = useState('');
+  const [billInDays, setBillInDays] = useState('7');
+  const [billRecurring, setBillRecurring] = useState(true);
+
+  useEffect(() => {
+    try { localStorage.setItem(BILLS_KEY, JSON.stringify(bills)); } catch { /* ignore */ }
+  }, [bills]);
+
+  // Income Setup state (clean slate)
+  const [incomes, setIncomes] = useState<IncomeEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(INCOMES_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [showIncomeForm, setShowIncomeForm] = useState(false);
+  const [incName, setIncName] = useState('');
+  const [incAmount, setIncAmount] = useState('');
+  const [incCurrency, setIncCurrency] = useState('USD');
+  const [incSource, setIncSource] = useState('Salary');
+  const [incFreq, setIncFreq] = useState<IncomeEntry['frequency']>('monthly');
+
+  useEffect(() => {
+    try { localStorage.setItem(INCOMES_KEY, JSON.stringify(incomes)); } catch { /* ignore */ }
+  }, [incomes]);
+
+  // Budget Allocation state (unlimited custom categories, clean slate)
+  const [allocations, setAllocations] = useState<BudgetAllocation[]>(() => {
+    try {
+      const raw = localStorage.getItem(ALLOC_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [showAllocForm, setShowAllocForm] = useState(false);
+  const [allocCat, setAllocCat] = useState('');
+  const [allocAmt, setAllocAmt] = useState('');
+
+  const [fx, setFx] = useState<FixedCurrencySettings>(() => {
+    try {
+      const raw = localStorage.getItem(FX_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.displayCurrency) return { displayCurrency: String(parsed.displayCurrency) };
+      }
+      // If user already logged an LKR income before setting a fixed currency, default cleanly to LKR
+      const incRaw = localStorage.getItem(INCOMES_KEY);
+      if (incRaw) {
+        const parsedInc = JSON.parse(incRaw);
+        if (Array.isArray(parsedInc) && parsedInc.some((i) => i?.currency === 'LKR')) {
+          return { displayCurrency: 'LKR' };
+        }
+      }
+    } catch { /* ignore */ }
+    return DEFAULT_FX;
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem(FX_KEY, JSON.stringify(fx)); } catch { /* ignore */ }
+  }, [fx]);
+
+  const activeCur = fx.displayCurrency || 'USD';
+  const curPrefix = currencyPrefix(activeCur);
+  const jarSteps = getJarSteps(activeCur);
+  const fmtMoney = (amt: number) => formatFixedAmount(amt, activeCur);
+
+  // Keep the add-income currency dropdown synced with the fixed currency
+  useEffect(() => {
+    setIncCurrency(activeCur);
+  }, [activeCur]);
+
+  const changeFixedCurrency = (nextCur: string) => {
+    setFx({ displayCurrency: nextCur });
+    setIncCurrency(nextCur);
+    showToast(`All Money tabs set to ${nextCur} (${currencyPrefix(nextCur).trim()})`);
+  };
+
+  useEffect(() => {
+    try { localStorage.setItem(ALLOC_KEY, JSON.stringify(allocations)); } catch { /* ignore */ }
+  }, [allocations]);
+
+  // All incomes summed directly in the single fixed currency (no mixed conversions)
+  const totalMonthlyIncome = useMemo(() => {
+    return incomes.reduce((sum, inc) => {
+      const monthly =
+        inc.frequency === 'weekly' ? inc.amount * 4.33
+        : inc.frequency === 'biweekly' ? inc.amount * 2.165
+        : inc.amount;
+      return sum + monthly;
+    }, 0);
+  }, [incomes]);
+
+  const totalAllocated = useMemo(
+    () => allocations.reduce((sum, a) => sum + a.amount, 0),
+    [allocations]
+  );
+  const overAllocated = totalMonthlyIncome > 0 && totalAllocated > totalMonthlyIncome;
+
+  const budget = Math.max(
+    0,
+    totalAllocated > 0
+      ? Math.round(totalAllocated)
+      : Math.round(totalMonthlyIncome) > 0
+        ? Math.round(totalMonthlyIncome)
+        : Math.round(data.settings.monthlyBudget || 0)
+  );
+  const dailyBudget = budget > 0 ? Math.round(budget / 30) : 0;
 
   const [year, month, dayNum] = todayKey.split('-').map(Number);
   const daysInMonth = new Date(year, month, 0).getDate();
   const daysLeft = Math.max(1, daysInMonth - dayNum + 1);
   const monthName = new Date(year, month - 1, 1).toLocaleDateString('en-US', { month: 'long' });
 
-  // Category spend breakdown (combines real transactions with balanced demo baselines if empty)
+  // Category spend breakdown (strictly from real user transactions)
   const categoryTotals = useMemo(() => {
-    const totals: Record<string, number> = {
-      Home: 640,
-      Food: 425,
-      Fun: 210,
-      Shopping: 180,
-      Transport: 140,
-      Health: 89,
-    };
-    const expenses = data.transactions.filter((tx) => tx.type === 'expense');
-    if (expenses.length > 0) {
-      const realSum = expenses.reduce((s, t) => s + t.amount, 0);
-      // Merge new user entries smoothly into matching buckets
-      if (realSum > 60) {
-        expenses.forEach((tx) => {
-          const matched =
-            SPEND_CATS.find((c) => tx.category.toLowerCase().includes(c.key.toLowerCase()))?.key ||
-            'Home';
-          totals[matched] = (totals[matched] || 0) + tx.amount;
-        });
-      }
-    }
+    const totals: Record<string, number> = {};
+    SPEND_CATS.forEach((c) => { totals[c.key] = 0; });
+    const monthPrefix = todayKey.slice(0, 7);
+    const expenses = data.transactions.filter(
+      (tx) => tx.type === 'expense' && tx.date.startsWith(monthPrefix)
+    );
+    expenses.forEach((tx) => {
+      const matched =
+        SPEND_CATS.find((c) => tx.category.toLowerCase().includes(c.key.toLowerCase()))?.key ||
+        'Home';
+      totals[matched] = (totals[matched] || 0) + tx.amount;
+    });
     return totals;
-  }, [data.transactions]);
+  }, [data.transactions, todayKey]);
 
   const monthSpent = useMemo(
     () => Object.values(categoryTotals).reduce((a, b) => a + b, 0),
@@ -199,7 +374,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
   );
   const monthLeft = Math.max(0, Math.round(budget - monthSpent));
   const perDayRemaining = Math.round(monthLeft / daysLeft);
-  const budgetUsedPct = Math.min(100, Math.round((monthSpent / budget) * 100));
+  const budgetUsedPct = budget > 0 ? Math.min(100, Math.round((monthSpent / budget) * 100)) : 0;
 
   const sortedCats = useMemo(() => {
     return Object.entries(categoryTotals)
@@ -213,30 +388,26 @@ export function MoneyPage({ theme }: MoneyPageProps) {
   const biggestCat = sortedCats[0];
   const biggestPct = monthSpent > 0 ? Math.round((biggestCat.amount / monthSpent) * 100) : 0;
 
-  // Today's receipts (real today transactions + fallback samples for immediate visual fidelity)
-  const todayExpenses = useMemo(() => {
-    const real = data.transactions.filter((tx) => tx.type === 'expense' && tx.date === todayKey);
-    if (real.length > 0) return real;
-    return [
-      { id: 'r1', title: 'Flat white', amount: 4.5, category: 'Food', type: 'expense' as const, date: todayKey },
-      { id: 'r2', title: 'Metro card top-up', amount: 10.0, category: 'Transport', type: 'expense' as const, date: todayKey },
-      { id: 'r3', title: 'Pharmacy', amount: 3.5, category: 'Health', type: 'expense' as const, date: todayKey },
-    ];
-  }, [data.transactions, todayKey]);
+  // Today's receipts (strictly real transactions for today)
+  const todayExpenses = useMemo(
+    () => data.transactions.filter((tx) => tx.type === 'expense' && tx.date === todayKey),
+    [data.transactions, todayKey]
+  );
 
   const spentToday = todayExpenses.reduce((s, tx) => s + tx.amount, 0);
   const leftToday = Math.max(0, Math.round(dailyBudget - spentToday));
-  const todayPct = Math.min(100, Math.round((spentToday / dailyBudget) * 100));
+  const todayPct = dailyBudget > 0 ? Math.min(100, Math.round((spentToday / dailyBudget) * 100)) : 0;
 
   // Savings jars total %
   const totalSaved = jars.reduce((s, j) => s + j.saved, 0);
   const totalTarget = jars.reduce((s, j) => s + j.target, 0);
   const savedPct = totalTarget > 0 ? Math.round((totalSaved / totalTarget) * 100) : 0;
 
-  // Next unpaid bill
-  const nextBill = DEFAULT_BILLS.find((b) => !paidBills[b.id]) || DEFAULT_BILLS[0];
-  const totalBillsMonthly = DEFAULT_BILLS.reduce((s, b) => s + b.amount, 0);
-  const totalSubsMonthly = DEFAULT_BILLS.filter((b) => b.recurring).reduce((s, b) => s + b.amount, 0);
+  // Active bills & next unpaid bill
+  const activeBills = useMemo(() => bills.filter((b) => !b.archived), [bills]);
+  const nextBill = activeBills.find((b) => !paidBills[b.id]) || activeBills[0] || null;
+  const totalBillsMonthly = activeBills.reduce((s, b) => s + b.amount, 0);
+  const totalSubsMonthly = activeBills.filter((b) => b.recurring).reduce((s, b) => s + b.amount, 0);
 
   // Horizontal 18-day bills strip
   const billDaysStrip = useMemo(() => {
@@ -247,10 +418,10 @@ export function MoneyPage({ theme }: MoneyPageProps) {
       const day = dt.getDate();
       const isNewMonth = day === 1;
       const monthTag = isNewMonth ? dt.toLocaleDateString('en-US', { month: 'short' }).toUpperCase() : '';
-      const dueBill = DEFAULT_BILLS.find((b) => b.inDays === i);
+      const dueBill = activeBills.find((b) => b.inDays === i);
       return { dk, wk, day, monthTag, dueBill, isToday: i === 0 };
     });
-  }, [todayKey]);
+  }, [todayKey, activeBills]);
 
   // Donut arcs
   const donutSegments = useMemo(() => {
@@ -266,13 +437,125 @@ export function MoneyPage({ theme }: MoneyPageProps) {
     });
   }, [sortedCats, monthSpent]);
 
-  // 6 months spending curve
+  // 6 months spending curve (real transactions per month)
   const sixMonths = useMemo(() => {
-    const vals = [2210, 2580, 2120, 2320, 2060, Math.round(monthSpent)];
+    const vals = Array.from({ length: 6 }, (_, i) => {
+      const d = new Date(year, month - 1 - (5 - i), 1);
+      const pref = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      return Math.round(
+        data.transactions
+          .filter((tx) => tx.type === 'expense' && tx.date.startsWith(pref))
+          .reduce((s, tx) => s + tx.amount, 0)
+      );
+    });
     const avg = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
-    const diffPct = Math.round(((budget - vals[5]) / budget) * 100);
+    const diffPct = budget > 0 ? Math.round(((budget - vals[5]) / budget) * 100) : 0;
     return { vals, avg, diffPct };
-  }, [monthSpent, budget]);
+  }, [data.transactions, year, month, budget]);
+
+  const handleAddBill = (e: FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(billAmount);
+    if (!billName.trim() || !amt || amt <= 0) return;
+    const days = Math.max(0, Math.min(365, parseInt(billInDays, 10) || 0));
+    const palette = [
+      { bg: '#e4e8fb', text: '#3f51b5' },
+      { bg: '#ffe2e2', text: '#c53030' },
+      { bg: '#efe4fc', text: '#7e22ce' },
+      { bg: '#dcfce7', text: '#15803d' },
+      { bg: '#fef3c7', text: '#b45309' },
+    ];
+    const p = palette[bills.length % palette.length];
+    setBills((prev) => [
+      ...prev,
+      {
+        id: `bill-${Date.now()}`,
+        name: billName.trim(),
+        amount: amt,
+        inDays: days,
+        badge: billName.trim().slice(0, 1).toUpperCase(),
+        badgeBg: p.bg,
+        badgeText: p.text,
+        recurring: billRecurring,
+      },
+    ]);
+    setBillName('');
+    setBillAmount('');
+    setShowBillForm(false);
+    showToast(`Added bill "${billName.trim()}"`);
+  };
+
+  const handleDeleteBill = (id: string) => {
+    setBills((prev) => prev.filter((b) => b.id !== id));
+    showToast('Bill removed');
+  };
+
+  const handleToggleArchiveBill = (id: string) => {
+    setBills((prev) => prev.map((b) => (b.id === id ? { ...b, archived: !b.archived } : b)));
+  };
+
+  const handleAddIncome = (e: FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(incAmount);
+    if (!incName.trim() || !amt || amt <= 0) return;
+    const chosenCur = incCurrency || activeCur;
+    setIncomes((prev) => [
+      ...prev,
+      {
+        id: `inc-${Date.now()}`,
+        name: incName.trim(),
+        amount: amt,
+        currency: chosenCur,
+        source: incSource.trim() || 'Other',
+        frequency: incFreq,
+        date: todayKey,
+      },
+    ]);
+    if (chosenCur !== activeCur) {
+      setFx({ displayCurrency: chosenCur });
+      setIncomes((prev) => prev.map((x) => ({ ...x, currency: chosenCur })));
+      setIncName('');
+      setIncAmount('');
+      setShowIncomeForm(false);
+      showToast(`Added "${incName.trim()}" — switched all totals to ${chosenCur}`);
+      return;
+    }
+    setIncName('');
+    setIncAmount('');
+    setShowIncomeForm(false);
+    showToast(`Added income "${incName.trim()}" (${formatFixedAmount(amt, activeCur)})`);
+  };
+
+  const handleApply503020 = () => {
+    if (totalMonthlyIncome <= 0) {
+      showToast('Add an income source first to suggest 50/30/20');
+      return;
+    }
+    setAllocations([
+      { id: `al-needs-${Date.now()}`, category: 'Needs (50%)', amount: Math.round(totalMonthlyIncome * 0.5), color: '#3b82f6' },
+      { id: `al-wants-${Date.now() + 1}`, category: 'Wants (30%)', amount: Math.round(totalMonthlyIncome * 0.3), color: '#8b5cf6' },
+      { id: `al-save-${Date.now() + 2}`, category: 'Savings (20%)', amount: Math.round(totalMonthlyIncome * 0.2), color: '#10b981' },
+    ]);
+    showToast('Applied 50/30/20 suggested budget');
+  };
+
+  const handleAddAlloc = (e: FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(allocAmt);
+    if (!allocCat.trim() || !amt || amt <= 0) return;
+    setAllocations((prev) => [
+      ...prev,
+      {
+        id: `al-${Date.now()}`,
+        category: allocCat.trim(),
+        amount: amt,
+        color: ALLOC_COLORS[prev.length % ALLOC_COLORS.length],
+      },
+    ]);
+    setAllocCat('');
+    setAllocAmt('');
+    setShowAllocForm(false);
+  };
 
   const handleLogSpend = (e: FormEvent) => {
     e.preventDefault();
@@ -287,8 +570,8 @@ export function MoneyPage({ theme }: MoneyPageProps) {
     });
     setAmountInput('');
     setTitleInput('');
-    triggerReaction('coin', `Tracked $${amt.toFixed(2)}!`);
-    showToast(`Logged $${amt.toFixed(2)} in ${selectedCat}`);
+    triggerReaction('coin', `Tracked ${fmtMoney(amt)}!`);
+    showToast(`Logged ${fmtMoney(amt)} in ${selectedCat}`);
   };
 
   const handleMarkBillPaid = (bill: BillDef) => {
@@ -302,7 +585,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
         category: 'Home',
         date: todayKey,
       });
-      showToast(`Marked ${bill.name} ($${bill.amount}) as paid`);
+      showToast(`Marked ${bill.name} (${fmtMoney(bill.amount)}) as paid`);
     }
   };
 
@@ -322,13 +605,10 @@ export function MoneyPage({ theme }: MoneyPageProps) {
     });
     if (jar && !wasFull && nextSaved >= jar.target) {
       triggerReaction('celebrate', `${jar.title} goal reached!`);
-      showToast(`Saved up to $${jar.target.toLocaleString()} in ${jar.title}! Goal reached!`);
-    } else if (amount === 1) {
-      triggerReaction('coin', `Cha-ching! +$1 saved!`);
-      showToast(`Dropped +$1 into ${jar?.title || 'jar'}`);
+      showToast(`Saved up to ${fmtMoney(jar.target)} in ${jar.title}! Goal reached!`);
     } else {
-      triggerReaction('coin', `Cha-ching! +$${amount} saved!`);
-      showToast(`Added +$${amount} to ${jar?.title || 'jar'}`);
+      triggerReaction('coin', `Cha-ching! +${fmtMoney(amount)} saved!`);
+      showToast(`Dropped +${fmtMoney(amount)} into ${jar?.title || 'jar'}`);
     }
   };
 
@@ -336,9 +616,9 @@ export function MoneyPage({ theme }: MoneyPageProps) {
     setEditingJar(null);
     setJarTitle('');
     setJarSubtitle('Custom goal');
-    setJarTarget('1000');
+    setJarTarget(String(jarSteps.defaultTarget));
     setJarSaved('0');
-    setJarMonthly('100');
+    setJarMonthly(String(jarSteps.defaultMonthly));
     setJarThemeIdx(jars.length % JAR_THEMES.length);
     setJarModalOpen(true);
   };
@@ -358,9 +638,9 @@ export function MoneyPage({ theme }: MoneyPageProps) {
   const handleSaveJar = (e: FormEvent) => {
     e.preventDefault();
     const title = jarTitle.trim();
-    const target = Math.max(1, Number(jarTarget) || 100);
+    const target = Math.max(1, Number(jarTarget) || jarSteps.defaultTarget);
     const saved = Math.max(0, Number(jarSaved) || 0);
-    const monthly = Math.max(1, Number(jarMonthly) || 25);
+    const monthly = Math.max(1, Number(jarMonthly) || jarSteps.defaultMonthly);
     const t = JAR_THEMES[jarThemeIdx] || JAR_THEMES[0];
     if (!title) return;
     if (editingJar) {
@@ -397,15 +677,15 @@ export function MoneyPage({ theme }: MoneyPageProps) {
     setJarModalOpen(false);
   };
 
-  // Build smooth path for 6-month chart
+  // Build smooth path for 6-month chart (zero-safe)
   const chartPath = useMemo(() => {
     const w = 780;
     const h = 150;
-    const maxV = Math.max(2700, budget * 1.15);
-    const minV = 1000;
+    const maxV = Math.max(100, budget * 1.15, ...sixMonths.vals);
+    const minV = 0;
     const pts = sixMonths.vals.map((v, i) => ({
       x: 42 + (i / 5) * (w - 64),
-      y: h - 14 - ((Math.max(minV, Math.min(maxV, v)) - minV) / (maxV - minV)) * (h - 30),
+      y: h - 14 - ((Math.max(minV, Math.min(maxV, v)) - minV) / Math.max(1, maxV - minV)) * (h - 30),
       v,
     }));
     let line = `M ${pts[0].x} ${pts[0].y}`;
@@ -416,7 +696,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
       line += ` C ${cx} ${p0.y}, ${cx} ${p1.y}, ${p1.x} ${p1.y}`;
     }
     const area = `${line} L ${pts[pts.length - 1].x} ${h - 10} L ${pts[0].x} ${h - 10} Z`;
-    const budgetY = h - 14 - ((budget - minV) / (maxV - minV)) * (h - 30);
+    const budgetY = h - 14 - ((budget - minV) / Math.max(1, maxV - minV)) * (h - 30);
     return { w, h, pts, line, area, budgetY };
   }, [sixMonths.vals, budget]);
 
@@ -425,21 +705,48 @@ export function MoneyPage({ theme }: MoneyPageProps) {
       {/* ================================================================= */}
       {/* HEADER: Every coin, counted + Coin Bowler-Hat Buddy               */}
       {/* ================================================================= */}
-      <div className="pt-1">
-        <div className="flex items-center gap-3">
-          <h1
-            className="text-[40px] sm:text-[48px] font-light leading-[1.04] tracking-[-0.035em]"
+      <div className="pt-1 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-3">
+            <h1
+              className="text-[40px] sm:text-[48px] font-light leading-[1.04] tracking-[-0.035em]"
+              style={{ color: theme.textPrimary }}
+            >
+              Every coin, counted
+            </h1>
+            <InteractiveBuddy messages={['Ka-ching!', 'Save smart!', 'Coins up!', 'Nice budget!']}>
+              <CoinHatBuddy className="w-12 h-14 shrink-0 -mb-1" />
+            </InteractiveBuddy>
+          </div>
+          <p className="text-[14px] mt-1.5" style={{ color: theme.textSecondary }}>
+            This month, today, the bills on their way, and a jar for each dream.
+          </p>
+        </div>
+
+        {/* Single Fixed Currency Control (applies across ALL Money tabs & boxes) */}
+        <label
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-[12px] font-medium shadow-sm"
+          style={{
+            background: theme.isDark ? 'rgba(255,255,255,0.08)' : '#ffffff',
+            borderColor: theme.subtleBorder,
+            color: theme.textSecondary,
+          }}
+        >
+          <span>Currency</span>
+          <select
+            value={activeCur}
+            onChange={(e) => changeFixedCurrency(e.target.value)}
+            aria-label="Fixed currency for all Money tabs"
+            className="bg-transparent font-semibold outline-none cursor-pointer"
             style={{ color: theme.textPrimary }}
           >
-            Every coin, counted
-          </h1>
-          <InteractiveBuddy messages={['Ka-ching!', 'Save smart!', 'Coins up!', 'Nice budget!']}>
-            <CoinHatBuddy className="w-12 h-14 shrink-0 -mb-1" />
-          </InteractiveBuddy>
-        </div>
-        <p className="text-[14px] mt-1.5" style={{ color: theme.textSecondary }}>
-          This month, today, the bills on their way, and a jar for each dream.
-        </p>
+            {CURRENCY_OPTIONS.map((opt) => (
+              <option key={opt.code} value={opt.code} style={{ color: '#18181b' }}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {/* ================================================================= */}
@@ -457,14 +764,14 @@ export function MoneyPage({ theme }: MoneyPageProps) {
               Left this month
             </span>
             <span className="px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-black/8 tabular-nums">
-              of ${budget.toLocaleString()}
+              of {fmtMoney(budget)}
             </span>
           </div>
 
           <div className="flex items-center justify-between gap-3 my-2">
-            <div className="flex items-end gap-3">
-              <DotMatrix value={`$${monthLeft}`} dotSize={4.2} gap={2} color="#18181b" />
-              <div className="text-[12px] leading-tight pb-0.5 opacity-80">
+            <div className="flex items-end gap-3 min-w-0">
+              <DotMatrix value={fmtMoney(monthLeft)} dotSize={monthLeft >= 100000 ? 3.2 : monthLeft >= 10000 ? 3.6 : 4.2} gap={monthLeft >= 100000 ? 1.5 : 2} color="#18181b" />
+              <div className="text-[12px] leading-tight pb-0.5 opacity-80 shrink-0">
                 <p>{daysLeft} days</p>
                 <p>to go</p>
               </div>
@@ -489,7 +796,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
           </div>
 
           <p className="text-[12px] font-medium opacity-80 tabular-nums">
-            About ${perDayRemaining} a day until the end of the month
+            About {fmtMoney(perDayRemaining)} a day until the end of the month
           </p>
         </section>
 
@@ -502,14 +809,14 @@ export function MoneyPage({ theme }: MoneyPageProps) {
               <Flame className="w-4 h-4" />
               Next bill
             </span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/22 tabular-nums">
-              ${nextBill.amount.toLocaleString()}
+            <span className="grolan-money-sensitive px-2 py-0.5 rounded-full text-[11px] font-medium bg-white/22 tabular-nums">
+              {nextBill ? fmtMoney(nextBill.amount) : fmtMoney(0)}
             </span>
           </div>
 
           <div className="flex items-end justify-between my-1">
             <div className="flex items-end gap-2">
-              <DotMatrix value={nextBill.inDays} dotSize={4} gap={1.9} color="#ffffff" />
+              <DotMatrix value={nextBill ? nextBill.inDays : 0} dotSize={4} gap={1.9} color="#ffffff" />
               <div className="text-[11.5px] leading-tight pb-0.5 opacity-95">
                 <p>days</p>
                 <p>to go</p>
@@ -518,7 +825,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
             <FlameBillBuddy className="w-12 h-14 -mb-1 shrink-0" />
           </div>
 
-          <p className="text-[12.5px] font-medium opacity-95">{nextBill.name}</p>
+          <p className="text-[12.5px] font-medium opacity-95 truncate">{nextBill ? nextBill.name : 'No bills added yet'}</p>
         </section>
 
         {/* 3. Saved (Matte Sky Blue + Paper Sailboat) */}
@@ -559,7 +866,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
               Where {monthName} went
             </h2>
             <p className="text-[12px] mt-0.5 tabular-nums" style={{ color: theme.textMuted }}>
-              ${monthSpent.toLocaleString()} of ${budget.toLocaleString()} budget · hover a slice
+              {fmtMoney(monthSpent)} of {fmtMoney(budget)} budget · hover a slice
             </p>
           </div>
 
@@ -599,14 +906,14 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                 </span>
                 <div className="my-0.5">
                   <DotMatrix
-                    value={`$${(hoveredSlice ? categoryTotals[hoveredSlice] : monthSpent).toLocaleString()}`}
-                    dotSize={2.3}
-                    gap={1.2}
+                    value={fmtMoney(hoveredSlice ? categoryTotals[hoveredSlice] : monthSpent)}
+                    dotSize={2.1}
+                    gap={1.1}
                     color={theme.isDark ? '#f8fafc' : '#18181b'}
                   />
                 </div>
                 <span className="text-[10px] tabular-nums" style={{ color: theme.textMuted }}>
-                  ${budget.toLocaleString()} budget
+                  {fmtMoney(budget)} budget
                 </span>
               </div>
             </div>
@@ -626,7 +933,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                     {cat.label}
                   </span>
                   <span className="tabular-nums font-medium" style={{ color: theme.textSecondary }}>
-                    ${Math.round(cat.amount).toLocaleString()}
+                    {fmtMoney(Math.round(cat.amount))}
                   </span>
                 </button>
               ))}
@@ -638,7 +945,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
             {[
               { label: 'Biggest', dot: '#ca8a04', val: `${biggestPct}%`, sub: biggestCat.label },
               { label: 'Budget used', dot: '#16a34a', val: `${budgetUsedPct}%`, sub: 'this month' },
-              { label: 'Per day', dot: '#2563eb', val: `$${dailyBudget}`, sub: 'on average' },
+              { label: 'Per day', dot: '#2563eb', val: fmtMoney(dailyBudget), sub: 'on average' },
             ].map((stat) => (
               <div
                 key={stat.label}
@@ -671,7 +978,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
               Today’s spend
             </h2>
             <p className="text-[12px] mt-0.5 tabular-nums" style={{ color: theme.textMuted }}>
-              ${spentToday.toFixed(0)} spent of ${dailyBudget} a day
+              {fmtMoney(spentToday)} spent of {fmtMoney(dailyBudget)} a day
             </p>
           </div>
 
@@ -689,9 +996,9 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                 </p>
                 <div className="mt-2">
                   <DotMatrix
-                    value={`$${leftToday}`}
-                    dotSize={4}
-                    gap={1.9}
+                    value={fmtMoney(leftToday)}
+                    dotSize={leftToday >= 10000 ? 3.2 : 4}
+                    gap={leftToday >= 10000 ? 1.5 : 1.9}
                     color={theme.isDark ? '#f8fafc' : '#18181b'}
                   />
                 </div>
@@ -704,7 +1011,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
 
             {/* Multi-segment bar */}
             <div className="mt-3.5 h-2 rounded-full bg-white/80 dark:bg-white/10 overflow-hidden flex gap-0.5">
-              {todayExpenses.slice(0, 5).map((tx) => {
+              {dailyBudget > 0 && todayExpenses.slice(0, 5).map((tx) => {
                 const cat = SPEND_CATS.find((c) => tx.category.toLowerCase().includes(c.key.toLowerCase())) || SPEND_CATS[0];
                 const wPct = Math.min(100, (tx.amount / dailyBudget) * 100);
                 return (
@@ -722,13 +1029,13 @@ export function MoneyPage({ theme }: MoneyPageProps) {
           <form onSubmit={handleLogSpend} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
             <input
               type="number"
-              step="0.01"
+              step={activeCur === 'LKR' || activeCur === 'INR' ? '1' : '0.01'}
               min="0"
               value={amountInput}
               onChange={(e) => setAmountInput(e.target.value)}
-              placeholder="$0.00"
+              placeholder={`${curPrefix}0`}
               aria-label="Amount spent"
-              className="w-24 rounded-full px-4 py-2.5 text-[13.5px] tabular-nums focus:outline-none"
+              className="w-28 rounded-full px-4 py-2.5 text-[13.5px] tabular-nums focus:outline-none"
               style={{
                 background: theme.isDark ? 'rgba(255,255,255,0.08)' : '#f4f6f9',
                 color: theme.textPrimary,
@@ -819,7 +1126,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                       </p>
                     </div>
                     <span className="text-[14px] font-medium tabular-nums shrink-0" style={{ color: theme.textPrimary }}>
-                      -${tx.amount.toFixed(2)}
+                      -{fmtMoney(tx.amount)}
                     </span>
                     {isReal && (
                       <button
@@ -841,18 +1148,209 @@ export function MoneyPage({ theme }: MoneyPageProps) {
       </div>
 
       {/* ================================================================= */}
-      {/* THIRD ROW (Screenshot 3): Bills & Subscriptions Strip & Grid      */}
+      {/* INCOME SETUP & BUDGET ALLOCATION (Manual or Suggested 50/30/20)   */}
+      {/* ================================================================= */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+        {/* Income Setup */}
+        <section className="grolan-card p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[18px] font-normal flex items-center gap-2" style={{ color: theme.textPrimary }}>
+                <Wallet className="w-4 h-4 text-emerald-600" />
+                Income Setup
+              </h2>
+              <p className="text-[12px] mt-0.5 tabular-nums grolan-money-sensitive" style={{ color: theme.textMuted }}>
+                Est. monthly: {fmtMoney(Math.round(totalMonthlyIncome))} ({activeCur})
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                value={activeCur}
+                onChange={(e) => changeFixedCurrency(e.target.value)}
+                title="Fixed currency across all Money tabs"
+                className="sunny-input rounded-full px-2.5 py-1 text-[11px] font-semibold outline-none"
+              >
+                {CURRENCY_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>{opt.label}</option>
+                ))}
+              </select>
+            <button
+              type="button"
+              onClick={() => setShowIncomeForm((v) => !v)}
+              className="px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#18181b] text-white cursor-pointer flex items-center gap-1"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add income
+            </button>
+            </div>
+          </div>
+
+          {showIncomeForm && (
+            <form onSubmit={handleAddIncome} className="p-3.5 rounded-2xl space-y-2" style={{ background: theme.isDark ? 'rgba(255,255,255,0.06)' : '#f4f6fa' }}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input type="text" value={incName} onChange={(e) => setIncName(e.target.value)} placeholder="Income name" className="sunny-input rounded-xl px-3 py-2 text-xs" />
+                <input type="text" value={incSource} onChange={(e) => setIncSource(e.target.value)} placeholder="Source (e.g. Salary, Freelance)" className="sunny-input rounded-xl px-3 py-2 text-xs" />
+                <input type="number" step="0.01" min="0" value={incAmount} onChange={(e) => setIncAmount(e.target.value)} placeholder="Amount" className="sunny-input rounded-xl px-3 py-2 text-xs" />
+                <div className="flex gap-1.5">
+                  <select value={incCurrency} onChange={(e) => setIncCurrency(e.target.value)} className="sunny-input rounded-xl px-2 py-2 text-xs w-20">
+                    <option value="USD">USD</option>
+                    <option value="LKR">LKR</option>
+                    <option value="EUR">EUR</option>
+                    <option value="GBP">GBP</option>
+                    <option value="INR">INR</option>
+                  </select>
+                  <select value={incFreq} onChange={(e) => setIncFreq(e.target.value as IncomeEntry['frequency'])} className="sunny-input flex-1 rounded-xl px-2 py-2 text-xs">
+                    <option value="monthly">Monthly</option>
+                    <option value="biweekly">Biweekly</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="once">One-time</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowIncomeForm(false)} className="px-3 py-1.5 rounded-full text-xs cursor-pointer" style={{ color: theme.textMuted }}>Cancel</button>
+                <button type="submit" className="px-4 py-1.5 rounded-full text-xs font-medium bg-emerald-600 text-white cursor-pointer">Save</button>
+              </div>
+            </form>
+          )}
+
+          {incomes.length === 0 ? (
+            <p className="text-[13px] py-6 text-center rounded-2xl border border-dashed" style={{ color: theme.textMuted, borderColor: theme.subtleBorder }}>
+              No income sources logged yet. Add salary, allowance, or side income to set your real budget.
+            </p>
+          ) : (
+            <div className="divide-y" style={{ borderColor: theme.subtleBorder }}>
+              {incomes.map((inc) => (
+                <div key={inc.id} className="py-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[13.5px] font-medium" style={{ color: theme.textPrimary }}>{inc.name}</p>
+                    <p className="text-[11px] capitalize" style={{ color: theme.textMuted }}>{inc.source} · {inc.frequency}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[13.5px] font-semibold tabular-nums text-emerald-600 grolan-money-sensitive text-right">
+                      +{fmtMoney(inc.amount)}
+                    </span>
+                    <button type="button" onClick={() => setIncomes((prev) => prev.filter((x) => x.id !== inc.id))} className="p-1 text-rose-500 opacity-70 hover:opacity-100 cursor-pointer">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Budget Allocation */}
+        <section className="grolan-card p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[18px] font-normal flex items-center gap-2" style={{ color: theme.textPrimary }}>
+                <PieChart className="w-4 h-4 text-violet-500" />
+                Budget Allocation
+              </h2>
+              <p className={`text-[12px] mt-0.5 tabular-nums grolan-money-sensitive ${overAllocated ? 'text-rose-600 font-semibold' : ''}`} style={!overAllocated ? { color: theme.textMuted } : undefined}>
+                Allocated: {fmtMoney(totalAllocated)} {totalMonthlyIncome > 0 ? `/ ${fmtMoney(Math.round(totalMonthlyIncome))}` : ''}
+                {overAllocated && ' · Over-allocated!'}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleApply503020}
+                className="px-3 py-1.5 rounded-full text-[11.5px] font-medium cursor-pointer"
+                style={{ background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f2f4f8', color: theme.textPrimary }}
+              >
+                50/30/20
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAllocForm((v) => !v)}
+                className="px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#18181b] text-white cursor-pointer flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add
+              </button>
+            </div>
+          </div>
+
+          {showAllocForm && (
+            <form onSubmit={handleAddAlloc} className="flex flex-wrap gap-2 p-3 rounded-2xl" style={{ background: theme.isDark ? 'rgba(255,255,255,0.06)' : '#f4f6fa' }}>
+              <input type="text" value={allocCat} onChange={(e) => setAllocCat(e.target.value)} placeholder="Category name" className="sunny-input flex-1 min-w-[140px] rounded-xl px-3 py-2 text-xs" />
+              <input type="number" min="1" value={allocAmt} onChange={(e) => setAllocAmt(e.target.value)} placeholder="Amount" className="sunny-input w-28 rounded-xl px-3 py-2 text-xs" />
+              <button type="submit" className="px-4 py-2 rounded-xl text-xs font-medium bg-violet-600 text-white cursor-pointer">Save</button>
+            </form>
+          )}
+
+          {allocations.length === 0 ? (
+            <p className="text-[13px] py-6 text-center rounded-2xl border border-dashed" style={{ color: theme.textMuted, borderColor: theme.subtleBorder }}>
+              Create unlimited budget categories manually or tap 50/30/20 once you add income.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {allocations.map((a) => {
+                const pct = totalMonthlyIncome > 0 ? Math.min(100, Math.round((a.amount / totalMonthlyIncome) * 100)) : 0;
+                return (
+                  <div key={a.id} className="space-y-1">
+                    <div className="flex items-center justify-between text-[13px]">
+                      <span className="flex items-center gap-2 font-medium" style={{ color: theme.textPrimary }}>
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ background: a.color }} />
+                        {a.category}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="tabular-nums grolan-money-sensitive" style={{ color: theme.textSecondary }}>
+                          {fmtMoney(a.amount)}{totalMonthlyIncome > 0 ? ` (${pct}%)` : ''}
+                        </span>
+                        <button type="button" onClick={() => setAllocations((prev) => prev.filter((x) => x.id !== a.id))} className="text-rose-500 opacity-60 hover:opacity-100 cursor-pointer">
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="h-2 rounded-full overflow-hidden" style={{ background: theme.isDark ? 'rgba(255,255,255,0.08)' : '#eef1f6' }}>
+                      <div className="h-full rounded-full" style={{ width: `${Math.max(6, pct)}%`, background: a.color }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* ================================================================= */}
+      {/* THIRD ROW: Editable Bills & Subscriptions Strip & Grid            */}
       {/* ================================================================= */}
       <section className="grolan-card p-5 sm:p-6 space-y-5">
-        <div>
-          <h2 className="text-[19px] font-normal flex items-center gap-2 tracking-tight" style={{ color: theme.textPrimary }}>
-            <Bell className="w-4.5 h-4.5 text-amber-600" />
-            Bills & subscriptions
-          </h2>
-          <p className="text-[12px] mt-0.5 tabular-nums" style={{ color: theme.textMuted }}>
-            ${totalBillsMonthly.toLocaleString()} a month · subscriptions ${totalSubsMonthly}
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[19px] font-normal flex items-center gap-2 tracking-tight" style={{ color: theme.textPrimary }}>
+              <Bell className="w-4.5 h-4.5 text-amber-600" />
+              Bills &amp; subscriptions
+            </h2>
+            <p className="text-[12px] mt-0.5 tabular-nums grolan-money-sensitive" style={{ color: theme.textMuted }}>
+              {fmtMoney(totalBillsMonthly)} a month · subscriptions {fmtMoney(totalSubsMonthly)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowBillForm((v) => !v)}
+            className="px-4 py-1.5 rounded-full text-xs font-medium bg-[#18181b] text-white cursor-pointer flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add bill
+          </button>
         </div>
+
+        {showBillForm && (
+          <form onSubmit={handleAddBill} className="p-3.5 rounded-2xl grid grid-cols-1 sm:grid-cols-4 gap-2 items-center" style={{ background: theme.isDark ? 'rgba(255,255,255,0.06)' : '#f4f6fa' }}>
+            <input type="text" value={billName} onChange={(e) => setBillName(e.target.value)} placeholder="Bill / subscription name" className="sunny-input rounded-xl px-3 py-2 text-xs" />
+            <input type="number" step="0.01" min="0" value={billAmount} onChange={(e) => setBillAmount(e.target.value)} placeholder="Amount" className="sunny-input rounded-xl px-3 py-2 text-xs" />
+            <input type="number" min="0" max="365" value={billInDays} onChange={(e) => setBillInDays(e.target.value)} placeholder="Due in days" className="sunny-input rounded-xl px-3 py-2 text-xs" />
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: theme.textSecondary }}>
+                <input type="checkbox" checked={billRecurring} onChange={(e) => setBillRecurring(e.target.checked)} />
+                Recurring
+              </label>
+              <button type="submit" className="px-4 py-2 rounded-xl text-xs font-medium bg-amber-600 text-white cursor-pointer">Save</button>
+            </div>
+          </form>
+        )}
 
         {/* Horizontal 18-day pill timeline */}
         <div className="flex items-end gap-2 overflow-x-auto pb-2 pt-8">
@@ -862,10 +1360,10 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                 <span
                   className="absolute -top-8 w-7 h-7 rounded-full text-[11px] font-semibold flex items-center justify-center shadow-sm"
                   style={{
-                    background: d.dueBill.id === 'rent' ? '#4a5580' : d.dueBill.badgeText,
+                    background: d.dueBill.badgeText,
                     color: '#ffffff',
                   }}
-                  title={`${d.dueBill.name} · $${d.dueBill.amount}`}
+                  title={`${d.dueBill.name} · ${fmtMoney(d.dueBill.amount)}`}
                 >
                   {d.dueBill.badge}
                 </span>
@@ -896,49 +1394,72 @@ export function MoneyPage({ theme }: MoneyPageProps) {
         </div>
 
         {/* 3-Column Bill Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3">
-          {DEFAULT_BILLS.map((bill) => {
-            const paid = Boolean(paidBills[bill.id]);
-            return (
-              <div
-                key={bill.id}
-                className="flex items-center gap-3 py-2.5 border-b"
-                style={{ borderColor: theme.subtleBorder }}
-              >
-                <span
-                  className="w-9 h-9 rounded-xl flex items-center justify-center text-[13px] font-semibold shrink-0"
-                  style={{ background: bill.badgeBg, color: bill.badgeText }}
+        {bills.length === 0 ? (
+          <p className="text-[13px] py-6 text-center rounded-2xl border border-dashed" style={{ color: theme.textMuted, borderColor: theme.subtleBorder }}>
+            No bills or subscriptions added yet. Add recurring payments to track upcoming due dates.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3">
+            {bills.map((bill) => {
+              const paid = Boolean(paidBills[bill.id]);
+              return (
+                <div
+                  key={bill.id}
+                  className={`flex items-center gap-3 py-2.5 border-b ${bill.archived ? 'opacity-45' : ''}`}
+                  style={{ borderColor: theme.subtleBorder }}
                 >
-                  {bill.recurring ? <Repeat className="w-4 h-4" /> : bill.badge}
-                </span>
-                <div className="flex-1 min-w-0">
-                  <p className={`text-[14px] font-medium truncate ${paid ? 'line-through opacity-50' : ''}`} style={{ color: theme.textPrimary }}>
-                    {bill.name}
-                  </p>
-                  <p className="text-[11.5px] tabular-nums" style={{ color: theme.textMuted }}>
-                    Due in {bill.inDays} days · ${bill.amount.toLocaleString()}
-                  </p>
+                  <span
+                    className="w-9 h-9 rounded-xl flex items-center justify-center text-[13px] font-semibold shrink-0"
+                    style={{ background: bill.badgeBg, color: bill.badgeText }}
+                  >
+                    {bill.recurring ? <Repeat className="w-4 h-4" /> : bill.badge}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className={`text-[14px] font-medium truncate ${paid || bill.archived ? 'line-through opacity-50' : ''}`} style={{ color: theme.textPrimary }}>
+                      {bill.name}
+                    </p>
+                    <p className="text-[11.5px] tabular-nums grolan-money-sensitive" style={{ color: theme.textMuted }}>
+                      {bill.archived ? 'Cancelled' : `Due in ${bill.inDays}d`} · {fmtMoney(bill.amount)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleMarkBillPaid(bill)}
+                    className="px-3 py-1 rounded-full text-[11.5px] font-medium shrink-0 cursor-pointer flex items-center gap-1"
+                    style={
+                      paid
+                        ? { background: '#dcfce7', color: '#15803d' }
+                        : {
+                            background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f2f4f8',
+                            color: theme.textPrimary,
+                          }
+                    }
+                  >
+                    {paid && <Check className="w-3 h-3" />}
+                    {paid ? 'Paid' : 'Pay'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleArchiveBill(bill.id)}
+                    title={bill.archived ? 'Restore bill' : 'Cancel / archive'}
+                    className="p-1 cursor-pointer"
+                    style={{ color: theme.textMuted }}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteBill(bill.id)}
+                    title="Delete bill"
+                    className="p-1 text-rose-500 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleMarkBillPaid(bill)}
-                  className="px-3.5 py-1.5 rounded-full text-[12px] font-medium shrink-0 cursor-pointer transition-colors flex items-center gap-1"
-                  style={
-                    paid
-                      ? { background: '#dcfce7', color: '#15803d' }
-                      : {
-                          background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f2f4f8',
-                          color: theme.textPrimary,
-                        }
-                  }
-                >
-                  {paid && <Check className="w-3 h-3" />}
-                  {paid ? 'Paid' : 'Mark as paid'}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* ================================================================= */}
@@ -952,7 +1473,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
               Savings jars
             </h2>
             <p className="text-[12px]" style={{ color: theme.textMuted }}>
-              Tap any jar to drop a coin (+$1), or edit goals anytime.
+              Tap any jar to drop a coin (+{fmtMoney(jarSteps.tap)}), or edit goals anytime.
             </p>
           </div>
           <button
@@ -1014,11 +1535,11 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                   </p>
                 </div>
 
-                {/* Clickable Illustrated Glass Jar SVG (+$1 coin drop) */}
+                {/* Clickable Illustrated Glass Jar SVG (currency-scaled coin drop) */}
                 <button
                   type="button"
-                  onClick={() => depositToJar(jar.id, 1)}
-                  title={`Tap to drop +$1 coin into ${jar.title}`}
+                  onClick={() => depositToJar(jar.id, jarSteps.tap)}
+                  title={`Tap to drop +${fmtMoney(jarSteps.tap)} into ${jar.title}`}
                   className="relative rounded-2xl py-3 flex items-center justify-center cursor-pointer group overflow-hidden transition-transform active:scale-[0.98]"
                   style={{ background: theme.isDark ? 'rgba(255,255,255,0.04)' : jar.soft }}
                 >
@@ -1028,16 +1549,16 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                       {[0, 1, 2].map((c) => (
                         <span
                           key={c}
-                          className="animate-coin-drop absolute w-6 h-6 rounded-full border-2 flex items-center justify-center text-[10px] font-bold shadow-md"
+                          className="animate-coin-drop absolute min-w-[26px] h-6 px-1 rounded-full border-2 flex items-center justify-center text-[9px] font-bold shadow-md tabular-nums"
                           style={{
-                            left: `calc(50% + ${(c - 1) * 18}px - 12px)`,
+                            left: `calc(50% + ${(c - 1) * 20}px - 13px)`,
                             animationDelay: `${c * 70}ms`,
                             background: 'linear-gradient(145deg, #fef08a 0%, #f59e0b 100%)',
                             borderColor: '#ca8a04',
                             color: '#78350f',
                           }}
                         >
-                          $
+                          {jarSteps.coinLabel}
                         </span>
                       ))}
                     </div>
@@ -1098,18 +1619,18 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                     {/* Tilted white jar sticker label */}
                     <g transform="rotate(-7 90 100)">
                       <rect x="60" y="84" width="60" height="32" rx="6" fill="#ffffff" stroke="rgba(0,0,0,0.08)" />
-                      <text x="90" y="99" textAnchor="middle" className="text-[11px] font-semibold tabular-nums" fill="#18181b">
-                        ${jar.saved.toLocaleString()}
+                      <text x="90" y="99" textAnchor="middle" className="text-[9.5px] font-semibold tabular-nums" fill="#18181b">
+                        {fmtMoney(jar.saved)}
                       </text>
-                      <text x="90" y="110" textAnchor="middle" className="text-[8.5px] tabular-nums" fill="#64748b">
-                        of ${jar.target.toLocaleString()}
+                      <text x="90" y="110" textAnchor="middle" className="text-[7.5px] tabular-nums" fill="#64748b">
+                        of {fmtMoney(jar.target)}
                       </text>
                     </g>
                     {/* Side glass gloss */}
                     <rect x="49" y="46" width="6" height="106" rx="3" fill="#ffffff" opacity="0.38" />
                   </svg>
-                  <span className="absolute bottom-2 right-2.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/85 text-slate-700 shadow-sm">
-                    Tap +$1
+                  <span className="absolute bottom-2 right-2.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/85 text-slate-700 shadow-sm tabular-nums">
+                    Tap +{fmtMoney(jarSteps.tap)}
                   </span>
                 </button>
 
@@ -1117,7 +1638,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                 {reached && (
                   <div className="rounded-xl px-3 py-2 flex items-center gap-1.5 text-[11.5px] font-semibold bg-amber-100 text-amber-900 border border-amber-200">
                     <Sparkles className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-                    Saved up to ${jar.target.toLocaleString()}! Goal reached!
+                    Saved up to {fmtMoney(jar.target)}! Goal reached!
                   </div>
                 )}
 
@@ -1128,44 +1649,44 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                   </div>
                   <div className="flex items-center justify-between text-[12px] tabular-nums">
                     <span style={{ color: theme.textPrimary }}>
-                      <strong>${jar.saved.toLocaleString()}</strong>{' '}
-                      <span style={{ color: theme.textMuted }}>of ${jar.target.toLocaleString()}</span>
+                      <strong>{fmtMoney(jar.saved)}</strong>{' '}
+                      <span style={{ color: theme.textMuted }}>of {fmtMoney(jar.target)}</span>
                     </span>
-                    <span style={{ color: theme.textMuted }}>${jar.monthly} / month</span>
+                    <span style={{ color: theme.textMuted }}>{fmtMoney(jar.monthly)} / month</span>
                   </div>
                 </div>
 
-                {/* Quick deposit pills */}
+                {/* Quick deposit pills (scaled per fixed currency) */}
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => depositToJar(jar.id, 1)}
-                    className="px-2.5 py-1.5 rounded-full text-[12px] font-medium cursor-pointer transition-transform active:scale-95 clay-pill"
+                    onClick={() => depositToJar(jar.id, jarSteps.tap)}
+                    className="px-2.5 py-1.5 rounded-full text-[11.5px] font-medium cursor-pointer transition-transform active:scale-95 clay-pill tabular-nums"
                     style={{
                       background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f3f5f8',
                       color: theme.textPrimary,
                     }}
                   >
-                    +$1
+                    +{fmtMoney(jarSteps.tap)}
                   </button>
                   <button
                     type="button"
-                    onClick={() => depositToJar(jar.id, 25)}
-                    className="px-2.5 py-1.5 rounded-full text-[12px] font-medium cursor-pointer transition-transform active:scale-95 clay-pill"
+                    onClick={() => depositToJar(jar.id, jarSteps.mid)}
+                    className="px-2.5 py-1.5 rounded-full text-[11.5px] font-medium cursor-pointer transition-transform active:scale-95 clay-pill tabular-nums"
                     style={{
                       background: theme.isDark ? 'rgba(255,255,255,0.1)' : '#f3f5f8',
                       color: theme.textPrimary,
                     }}
                   >
-                    +$25
+                    +{fmtMoney(jarSteps.mid)}
                   </button>
                   <button
                     type="button"
                     onClick={() => depositToJar(jar.id, jar.monthly)}
-                    className="flex-1 py-1.5 px-3 rounded-full text-[12px] font-medium text-white cursor-pointer transition-transform active:scale-95 tabular-nums clay-pill"
+                    className="flex-1 py-1.5 px-3 rounded-full text-[11.5px] font-medium text-white cursor-pointer transition-transform active:scale-95 tabular-nums clay-pill"
                     style={{ background: jar.color }}
                   >
-                    + ${jar.monthly}
+                    + {fmtMoney(jar.monthly)}
                   </button>
                 </div>
               </section>
@@ -1223,7 +1744,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
               />
               <div className="grid grid-cols-3 gap-2">
                 <label className="text-[11px]" style={{ color: theme.textMuted }}>
-                  Goal ($)
+                  Goal ({curPrefix.trim()})
                   <input
                     required
                     type="number"
@@ -1235,7 +1756,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                   />
                 </label>
                 <label className="text-[11px]" style={{ color: theme.textMuted }}>
-                  Saved ($)
+                  Saved ({curPrefix.trim()})
                   <input
                     required
                     type="number"
@@ -1247,7 +1768,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
                   />
                 </label>
                 <label className="text-[11px]" style={{ color: theme.textMuted }}>
-                  Monthly ($)
+                  Monthly ({curPrefix.trim()})
                   <input
                     required
                     type="number"
@@ -1314,7 +1835,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
               Six months of spending
             </h2>
             <p className="text-[12px] mt-0.5 tabular-nums" style={{ color: theme.textMuted }}>
-              Averaging ${sixMonths.avg.toLocaleString()} a month · {monthName.slice(0, 3)} is{' '}
+              Averaging {fmtMoney(sixMonths.avg)} a month · {monthName.slice(0, 3)} is{' '}
               <span className={sixMonths.diffPct >= 0 ? 'text-emerald-600 font-medium' : 'text-rose-600 font-medium'}>
                 {Math.abs(sixMonths.diffPct)}% {sixMonths.diffPct >= 0 ? 'under' : 'over'}
               </span>{' '}
@@ -1346,22 +1867,26 @@ export function MoneyPage({ theme }: MoneyPageProps) {
             </linearGradient>
           </defs>
 
-          {/* Horizontal Y grid labels */}
-          {[2500, 2000, 1500, 1000].map((v) => {
-            const y = chartPath.h - 14 - ((v - 1000) / (Math.max(2700, budget * 1.15) - 1000)) * (chartPath.h - 30);
-            return (
-              <g key={v}>
-                <line x1="38" y1={y} x2={chartPath.w - 18} y2={y} stroke={theme.isDark ? 'rgba(255,255,255,0.08)' : '#e7ebf3'} />
-                <text x="2" y={y + 4} className="text-[10px] tabular-nums" fill={theme.textMuted}>
-                  ${(v / 1000).toFixed(1)}k
-                </text>
-              </g>
-            );
-          })}
+          {/* Dynamic Horizontal Y grid labels synced to fixed currency */}
+          {(() => {
+            const maxV = Math.max(100, budget * 1.15, ...sixMonths.vals);
+            return [1, 0.66, 0.33, 0].map((ratio) => {
+              const v = Math.round(maxV * ratio);
+              const y = chartPath.h - 14 - ratio * (chartPath.h - 30);
+              return (
+                <g key={ratio}>
+                  <line x1="42" y1={y} x2={chartPath.w - 18} y2={y} stroke={theme.isDark ? 'rgba(255,255,255,0.08)' : '#e7ebf3'} />
+                  <text x="2" y={y + 4} className="text-[9.5px] tabular-nums" fill={theme.textMuted}>
+                    {formatShortTick(v, activeCur)}
+                  </text>
+                </g>
+              );
+            });
+          })()}
 
           {/* Budget dashed line */}
           <line
-            x1="38"
+            x1="42"
             y1={chartPath.budgetY}
             x2={chartPath.w - 18}
             y2={chartPath.budgetY}
@@ -1376,7 +1901,7 @@ export function MoneyPage({ theme }: MoneyPageProps) {
             className="text-[10.5px] font-medium"
             fill="#ef4444"
           >
-            Budget ${budget.toLocaleString()}
+            Budget {fmtMoney(budget)}
           </text>
 
           {/* Smooth area & curve */}

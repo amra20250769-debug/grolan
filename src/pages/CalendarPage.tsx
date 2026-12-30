@@ -26,19 +26,45 @@ interface CalendarPageProps {
   theme: SkyThemeConfig;
 }
 
-type FilterCat = 'work' | 'me' | 'family' | 'health' | 'money' | 'trips';
+type FilterCat = string;
+
+interface TopicDef {
+  id: string;
+  label: string;
+  dot: string;
+  bg: string;
+  text: string;
+  eventCat: EventCategory;
+  custom?: boolean;
+}
+
+const CUSTOM_TOPICS_KEY = 'grolan-calendar-topics-v1';
+const ITEM_TOPICS_KEY = 'grolan-calendar-item-topics-v1';
+const CUSTOM_CHIPS_KEY = 'grolan-calendar-custom-chips-v1';
+
+interface CustomChip {
+  id: string;
+  title: string;
+  topic: string;
+}
+
+const BASE_TOPICS: TopicDef[] = [
+  { id: 'work', label: 'Work', dot: '#3b82f6', bg: '#e4eeff', text: '#2452b3', eventCat: 'work' },
+  { id: 'me', label: 'Me', dot: '#8b5cf6', bg: '#ede6ff', text: '#5b36b8', eventCat: 'personal' },
+  { id: 'family', label: 'Family', dot: '#ec4899', bg: '#fce4f0', text: '#a32866', eventCat: 'family' },
+  { id: 'health', label: 'Health', dot: '#16a34a', bg: '#dcf7e5', text: '#166534', eventCat: 'health' },
+  { id: 'money', label: 'Money', dot: '#ca8a04', bg: '#fcf1c7', text: '#855805', eventCat: 'creative' },
+  { id: 'trips', label: 'Trips', dot: '#ea580c', bg: '#ffe7dc', text: '#9a3412', eventCat: 'creative' },
+];
 
 const FILTER_META: Record<
-  FilterCat,
+  string,
   { label: string; dot: string; bg: string; text: string; eventCat: EventCategory }
-> = {
-  work: { label: 'Work', dot: '#3b82f6', bg: '#e4eeff', text: '#2452b3', eventCat: 'work' },
-  me: { label: 'Me', dot: '#8b5cf6', bg: '#ede6ff', text: '#5b36b8', eventCat: 'personal' },
-  family: { label: 'Family', dot: '#ec4899', bg: '#fce4f0', text: '#a32866', eventCat: 'family' },
-  health: { label: 'Health', dot: '#16a34a', bg: '#dcf7e5', text: '#166534', eventCat: 'health' },
-  money: { label: 'Money', dot: '#ca8a04', bg: '#fcf1c7', text: '#855805', eventCat: 'creative' },
-  trips: { label: 'Trips', dot: '#ea580c', bg: '#ffe7dc', text: '#9a3412', eventCat: 'creative' },
-};
+> = Object.fromEntries(BASE_TOPICS.map((t) => [t.id, t]));
+
+function hexToSoftBg(hex: string) {
+  return `${hex}22`;
+}
 
 const DATE_TILE_STYLES = [
   { bg: '#ffe4df', text: '#c44038' },
@@ -126,6 +152,7 @@ export function CalendarPage({ theme }: CalendarPageProps) {
     addTask,
     updateTask,
     toggleTask,
+    deleteTask,
     setDialHour,
     setActivePage,
     showToast,
@@ -140,8 +167,59 @@ export function CalendarPage({ theme }: CalendarPageProps) {
   const [activeFilter, setActiveFilter] = useState<FilterCat | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
 
+  // Custom topics state
+  const [customTopics, setCustomTopics] = useState<TopicDef[]>(() => {
+    try {
+      const raw = localStorage.getItem(CUSTOM_TOPICS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [itemTopics, setItemTopics] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem(ITEM_TOPICS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [customChips, setCustomChips] = useState<CustomChip[]>(() => {
+    try {
+      const raw = localStorage.getItem(CUSTOM_CHIPS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [addingChip, setAddingChip] = useState(false);
+  const [newChipTitle, setNewChipTitle] = useState('');
+  const [newChipTopic, setNewChipTopic] = useState('me');
+  const [addingTopic, setAddingTopic] = useState(false);
+  const [newTopicLabel, setNewTopicLabel] = useState('');
+  const [newTopicColor, setNewTopicColor] = useState('#0ea5e9');
+
+  useEffect(() => {
+    try { localStorage.setItem(CUSTOM_TOPICS_KEY, JSON.stringify(customTopics)); } catch { /* ignore */ }
+  }, [customTopics]);
+  useEffect(() => {
+    try { localStorage.setItem(ITEM_TOPICS_KEY, JSON.stringify(itemTopics)); } catch { /* ignore */ }
+  }, [itemTopics]);
+  useEffect(() => {
+    try { localStorage.setItem(CUSTOM_CHIPS_KEY, JSON.stringify(customChips)); } catch { /* ignore */ }
+  }, [customChips]);
+
+  const allTopics = useMemo(() => [...BASE_TOPICS, ...customTopics], [customTopics]);
+  const topicLookup = useMemo(() => {
+    const map: Record<string, TopicDef> = {};
+    allTopics.forEach((t) => { map[t.id] = t; });
+    return map;
+  }, [allTopics]);
+  const getTopicMeta = (id: string): TopicDef =>
+    topicLookup[id] || topicLookup.me || BASE_TOPICS[1];
+
   // Drag & drop state
-  const [dragPayload, setDragPayload] = useState<{ kind: 'event' | 'task'; id: string } | null>(null);
+  const [dragPayload, setDragPayload] = useState<{ kind: 'event' | 'task' | 'custom_chip'; id: string; title?: string; topic?: string } | null>(null);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
 
   // Add to selected day form state
@@ -191,7 +269,7 @@ export function CalendarPage({ theme }: CalendarPageProps) {
       hour: e.startHour,
       duration: e.durationHours || 1,
       location: e.location || '',
-      filter: mapCategoryToFilter(e.category, e.title),
+      filter: itemTopics[e.id] && topicLookup[itemTopics[e.id]] ? itemTopics[e.id] : mapCategoryToFilter(e.category, e.title),
       completed: false,
     }));
     const tks = data.tasks.map((t) => ({
@@ -202,21 +280,22 @@ export function CalendarPage({ theme }: CalendarPageProps) {
       hour: t.hour,
       duration: t.duration || 0.75,
       location: t.notes || '',
-      filter: mapCategoryToFilter(t.category, t.title),
+      filter: itemTopics[t.id] && topicLookup[itemTopics[t.id]] ? itemTopics[t.id] : topicLookup[t.category.toLowerCase()] ? t.category.toLowerCase() : mapCategoryToFilter(t.category, t.title),
       completed: t.completed,
     }));
     return [...evs, ...tks].sort((a, b) => a.hour - b.hour);
-  }, [data.events, data.tasks]);
+  }, [data.events, data.tasks, itemTopics, topicLookup]);
 
   // Category counts for the current viewed month
   const categoryCounts = useMemo(() => {
     const prefix = `${monthCursor.year}-${String(monthCursor.month + 1).padStart(2, '0')}`;
-    const counts: Record<FilterCat, number> = { work: 0, me: 0, family: 0, health: 0, money: 0, trips: 0 };
+    const counts: Record<string, number> = {};
+    allTopics.forEach((t) => { counts[t.id] = 0; });
     allMonthItems.forEach((item) => {
-      if (item.date.startsWith(prefix)) counts[item.filter]++;
+      if (item.date.startsWith(prefix)) counts[item.filter] = (counts[item.filter] || 0) + 1;
     });
     return counts;
-  }, [allMonthItems, monthCursor]);
+  }, [allMonthItems, monthCursor, allTopics]);
 
   const filteredItems = useMemo(
     () => (activeFilter ? allMonthItems.filter((i) => i.filter === activeFilter) : allMonthItems),
@@ -253,18 +332,26 @@ export function CalendarPage({ theme }: CalendarPageProps) {
     [selectedDayItems]
   );
 
-  // Draggable "To schedule" inbox chips (uncompleted tasks)
+  // Draggable "To schedule" inbox chips (uncompleted tasks + user custom chips)
   const inboxChips = useMemo(
-    () =>
-      data.tasks
+    () => [
+      ...customChips.map((c) => ({
+        id: c.id,
+        kind: 'custom_chip' as const,
+        title: c.title,
+        filter: topicLookup[c.topic] ? c.topic : 'me',
+      })),
+      ...data.tasks
         .filter((t) => !t.completed)
         .slice(0, 9)
         .map((t) => ({
           id: t.id,
+          kind: 'task' as const,
           title: t.title,
-          filter: mapCategoryToFilter(t.category, t.title),
+          filter: itemTopics[t.id] && topicLookup[itemTopics[t.id]] ? itemTopics[t.id] : topicLookup[t.category.toLowerCase()] ? t.category.toLowerCase() : mapCategoryToFilter(t.category, t.title),
         })),
-    [data.tasks]
+    ],
+    [data.tasks, customChips, itemTopics, topicLookup]
   );
 
   // Coming up (next 8 across events, tasks, and assignments)
@@ -319,10 +406,24 @@ export function CalendarPage({ theme }: CalendarPageProps) {
   const handleDropOnDate = (targetDate: string) => {
     setDragOverDate(null);
     if (!dragPayload) return;
-    if (dragPayload.kind === 'event') {
+    if (dragPayload.kind === 'custom_chip' && dragPayload.title) {
+      const topicId = dragPayload.topic || 'me';
+      addTask({
+        title: dragPayload.title,
+        date: targetDate,
+        hour: 9,
+        duration: 0.75,
+        priority: 'medium',
+        category: topicId,
+        completed: false,
+        notes: '',
+      });
+      setCustomChips((prev) => prev.filter((c) => c.id !== dragPayload.id));
+      showToast(`Scheduled "${dragPayload.title}" on ${formatDaySub(targetDate)}`);
+    } else if (dragPayload.kind === 'event') {
       updateEvent(dragPayload.id, { date: targetDate });
       showToast(`Moved event to ${formatDaySub(targetDate)}`);
-    } else {
+    } else if (dragPayload.kind === 'task') {
       updateTask(dragPayload.id, { date: targetDate });
       showToast(`Scheduled task on ${formatDaySub(targetDate)}`);
     }
@@ -330,11 +431,48 @@ export function CalendarPage({ theme }: CalendarPageProps) {
     setDragPayload(null);
   };
 
+  const handleAddCustomTopic = () => {
+    const label = newTopicLabel.trim();
+    if (!label) return;
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `topic-${Date.now()}`;
+    if (topicLookup[slug]) {
+      setDraftCat(slug);
+      setNewTopicLabel('');
+      setAddingTopic(false);
+      showToast(`Topic "${label}" already exists`);
+      return;
+    }
+    const next: TopicDef = {
+      id: slug,
+      label,
+      dot: newTopicColor,
+      bg: hexToSoftBg(newTopicColor),
+      text: newTopicColor,
+      eventCat: 'personal',
+      custom: true,
+    };
+    setCustomTopics((prev) => [...prev, next]);
+    setDraftCat(slug);
+    setNewTopicLabel('');
+    setAddingTopic(false);
+    showToast(`Added custom topic "${label}"`);
+  };
+
+  const handleAddCustomChip = (e: FormEvent) => {
+    e.preventDefault();
+    const title = newChipTitle.trim();
+    if (!title) return;
+    setCustomChips((prev) => [{ id: `chip-${Date.now()}`, title, topic: newChipTopic }, ...prev]);
+    setNewChipTitle('');
+    setAddingChip(false);
+    showToast(`Added "${title}" to drag tray`);
+  };
+
   const handleAddSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!draftTitle.trim()) return;
     const hourVal = draftTime === 'all' ? 9 : parseFloat(draftTime);
-    const meta = FILTER_META[draftCat];
+    const meta = getTopicMeta(draftCat);
     if (addKind === 'event') {
       addEvent({
         title: draftTitle.trim(),
@@ -342,10 +480,10 @@ export function CalendarPage({ theme }: CalendarPageProps) {
         startHour: hourVal,
         durationHours: 1,
         category: meta.eventCat,
-        location: meta.label === 'Work' ? 'Studio' : '',
+        location: meta.label,
         notes: '',
       });
-      showToast(`Added event on ${formatDaySub(selectedDate)}`);
+      showToast(`Added event (${meta.label}) on ${formatDaySub(selectedDate)}`);
     } else {
       addTask({
         title: draftTitle.trim(),
@@ -353,11 +491,11 @@ export function CalendarPage({ theme }: CalendarPageProps) {
         hour: hourVal,
         duration: 0.75,
         priority: 'medium',
-        category: meta.label.toLowerCase(),
+        category: meta.id,
         completed: false,
         notes: '',
       });
-      showToast(`Added task to ${formatDaySub(selectedDate)}`);
+      showToast(`Added task (${meta.label}) to ${formatDaySub(selectedDate)}`);
     }
     setDraftTitle('');
   };
@@ -591,67 +729,117 @@ export function CalendarPage({ theme }: CalendarPageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {(Object.keys(FILTER_META) as FilterCat[]).map((key) => {
-              const meta = FILTER_META[key];
-              const active = activeFilter === key;
+            {allTopics.map((meta) => {
+              const active = activeFilter === meta.id;
               return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setActiveFilter(active ? null : key)}
-                  className="px-3 py-1 rounded-full text-[12px] font-medium flex items-center gap-1.5 cursor-pointer transition-transform hover:scale-105"
-                  style={{
-                    background: meta.bg,
-                    color: meta.text,
-                    boxShadow: active ? `0 0 0 2px ${meta.dot}` : undefined,
-                    opacity: activeFilter && !active ? 0.48 : 1,
-                  }}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: meta.dot }} />
-                  <span>{meta.label}</span>
-                  <span className="opacity-70 tabular-nums">{categoryCounts[key]}</span>
-                </button>
+                <div key={meta.id} className="flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => setActiveFilter(active ? null : meta.id)}
+                    className="px-3 py-1 rounded-full text-[12px] font-medium flex items-center gap-1.5 cursor-pointer transition-transform hover:scale-105"
+                    style={{
+                      background: meta.bg,
+                      color: meta.text,
+                      boxShadow: active ? `0 0 0 2px ${meta.dot}` : undefined,
+                      opacity: activeFilter && !active ? 0.48 : 1,
+                    }}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: meta.dot }} />
+                    <span>{meta.label}</span>
+                    <span className="opacity-70 tabular-nums">{categoryCounts[meta.id] || 0}</span>
+                  </button>
+                  {meta.custom && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomTopics((prev) => prev.filter((t) => t.id !== meta.id));
+                        if (activeFilter === meta.id) setActiveFilter(null);
+                        if (draftCat === meta.id) setDraftCat('me');
+                      }}
+                      title={`Delete topic ${meta.label}`}
+                      className="ml-0.5 p-0.5 opacity-50 hover:opacity-100 cursor-pointer"
+                      style={{ color: theme.textMuted }}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
         </div>
 
-        {/* Dashed "To schedule" Draggable Inbox Tray */}
+        {/* Dashed "To schedule" Draggable Inbox Tray (Customizable add/delete/drag) */}
         <div
-          className="rounded-2xl px-4 py-3.5"
+          className="rounded-2xl px-4 py-3.5 space-y-2.5"
           style={{
             border: `1.5px dashed ${theme.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(130, 140, 165, 0.28)'}`,
             background: theme.isDark ? 'rgba(255,255,255,0.03)' : 'rgba(248, 250, 253, 0.72)',
           }}
         >
-          <p className="text-[12px] flex items-center gap-1.5 mb-2.5" style={{ color: theme.textSecondary }}>
-            <Inbox className="w-3.5 h-3.5" />
-            To schedule · drag onto a day, or tap to add to {formatDaySub(selectedDate)}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[12px] flex items-center gap-1.5" style={{ color: theme.textSecondary }}>
+              <Inbox className="w-3.5 h-3.5" />
+              To schedule · drag onto a day, or tap to add to {formatDaySub(selectedDate)}
+            </p>
+            <button
+              type="button"
+              onClick={() => setAddingChip((v) => !v)}
+              className="px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              style={{ background: theme.isDark ? 'rgba(255,255,255,0.12)' : '#18181b', color: '#ffffff' }}
+            >
+              <Plus className="w-3 h-3" /> Add chip
+            </button>
+          </div>
+
+          {addingChip && (
+            <form onSubmit={handleAddCustomChip} className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                autoFocus
+                value={newChipTitle}
+                onChange={(e) => setNewChipTitle(e.target.value)}
+                placeholder="New draggable item..."
+                className="sunny-input flex-1 min-w-[160px] rounded-full px-3 py-1.5 text-xs outline-none"
+              />
+              <select
+                value={newChipTopic}
+                onChange={(e) => setNewChipTopic(e.target.value)}
+                className="sunny-input rounded-full px-3 py-1.5 text-xs outline-none"
+              >
+                {allTopics.map((t) => (
+                  <option key={t.id} value={t.id}>{t.label}</option>
+                ))}
+              </select>
+              <button type="submit" className="px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-600 text-white cursor-pointer">
+                Add
+              </button>
+              <button type="button" onClick={() => setAddingChip(false)} className="px-2 py-1 text-xs cursor-pointer" style={{ color: theme.textMuted }}>
+                Cancel
+              </button>
+            </form>
+          )}
 
           <div className="flex flex-wrap gap-2">
             {inboxChips.length === 0 ? (
               <span className="text-xs" style={{ color: theme.textMuted }}>
-                All tasks are done! Add one below to schedule.
+                Nothing in your tray yet — click &ldquo;+ Add chip&rdquo; to create draggable items.
               </span>
             ) : (
               inboxChips.map((chip) => {
-                const meta = FILTER_META[chip.filter];
+                const meta = getTopicMeta(chip.filter);
                 return (
-                  <button
-                    key={chip.id}
-                    type="button"
+                  <div
+                    key={`${chip.kind}-${chip.id}`}
                     draggable
-                    onDragStart={() => setDragPayload({ kind: 'task', id: chip.id })}
+                    onDragStart={() =>
+                      setDragPayload({ kind: chip.kind, id: chip.id, title: chip.title, topic: chip.filter })
+                    }
                     onDragEnd={() => {
                       setDragPayload(null);
                       setDragOverDate(null);
                     }}
-                    onClick={() => {
-                      updateTask(chip.id, { date: selectedDate });
-                      showToast(`Scheduled "${chip.title}" on ${formatDaySub(selectedDate)}`);
-                    }}
-                    className="px-3 py-1.5 rounded-full text-[12.5px] font-medium flex items-center gap-1.5 cursor-grab active:cursor-grabbing transition-transform hover:-translate-y-0.5"
+                    className="pl-2.5 pr-1.5 py-1 rounded-full text-[12.5px] font-medium flex items-center gap-1.5 cursor-grab active:cursor-grabbing transition-transform hover:-translate-y-0.5"
                     style={{
                       background: theme.isDark ? 'rgba(255,255,255,0.09)' : '#ffffff',
                       border: `1px solid ${theme.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(20,22,26,0.08)'}`,
@@ -659,10 +847,50 @@ export function CalendarPage({ theme }: CalendarPageProps) {
                       boxShadow: '0 4px 12px -8px rgba(32, 42, 68, 0.14)',
                     }}
                   >
-                    <GripVertical className="w-3 h-3 opacity-40" />
+                    <GripVertical className="w-3 h-3 opacity-40 shrink-0" />
                     <span className="w-2 h-2 rounded-full shrink-0" style={{ background: meta.dot }} />
-                    <span className="truncate max-w-[200px]">{chip.title}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (chip.kind === 'custom_chip') {
+                          addTask({
+                            title: chip.title,
+                            date: selectedDate,
+                            hour: 9,
+                            duration: 0.75,
+                            priority: 'medium',
+                            category: chip.filter,
+                            completed: false,
+                            notes: '',
+                          });
+                          setCustomChips((prev) => prev.filter((c) => c.id !== chip.id));
+                        } else {
+                          updateTask(chip.id, { date: selectedDate });
+                        }
+                        showToast(`Scheduled "${chip.title}" on ${formatDaySub(selectedDate)}`);
+                      }}
+                      className="truncate max-w-[180px] cursor-pointer text-left"
+                      title={`Tap to schedule on ${formatDaySub(selectedDate)}`}
+                    >
+                      {chip.title}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (chip.kind === 'custom_chip') {
+                          setCustomChips((prev) => prev.filter((c) => c.id !== chip.id));
+                        } else {
+                          deleteTask(chip.id);
+                        }
+                        showToast(`Removed "${chip.title}"`);
+                      }}
+                      aria-label={`Delete ${chip.title}`}
+                      className="p-0.5 rounded-full hover:bg-rose-500/15 text-rose-500/75 hover:text-rose-600 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
                 );
               })
             )}
@@ -842,7 +1070,7 @@ export function CalendarPage({ theme }: CalendarPageProps) {
                   </div>
                   <div className="space-y-1.5 flex-1">
                     {items.map((item) => {
-                      const meta = FILTER_META[item.filter];
+                      const meta = getTopicMeta(item.filter);
                       return (
                         <div
                           key={`${item.kind}-${item.id}`}
@@ -899,7 +1127,7 @@ export function CalendarPage({ theme }: CalendarPageProps) {
               </p>
             ) : (
               selectedDayItems.map((item) => {
-                const meta = FILTER_META[item.filter];
+                const meta = getTopicMeta(item.filter);
                 return (
                   <div
                     key={`${item.kind}-${item.id}`}
@@ -1022,19 +1250,28 @@ export function CalendarPage({ theme }: CalendarPageProps) {
               <div className="grid grid-cols-2 gap-2.5">
                 <select
                   value={draftCat}
-                  onChange={(e) => setDraftCat(e.target.value as FilterCat)}
-                  aria-label="Category"
+                  onChange={(e) => {
+                    if (e.target.value === '__new__') {
+                      setAddingTopic(true);
+                    } else {
+                      setDraftCat(e.target.value);
+                    }
+                  }}
+                  aria-label="Topic"
                   className="rounded-full px-4 py-2 text-[13px] focus:outline-none cursor-pointer"
                   style={{
                     background: theme.isDark ? 'rgba(255,255,255,0.08)' : '#f5f6f9',
                     color: theme.textPrimary,
                   }}
                 >
-                  {(Object.keys(FILTER_META) as FilterCat[]).map((k) => (
-                    <option key={k} value={k} className="text-slate-900 bg-white">
-                      {FILTER_META[k].label}
+                  {allTopics.map((t) => (
+                    <option key={t.id} value={t.id} className="text-slate-900 bg-white">
+                      {t.label}
                     </option>
                   ))}
+                  <option value="__new__" className="text-slate-900 bg-white font-semibold">
+                    + New custom topic…
+                  </option>
                 </select>
 
                 <select
@@ -1055,6 +1292,40 @@ export function CalendarPage({ theme }: CalendarPageProps) {
                   ))}
                 </select>
               </div>
+
+              {addingTopic && (
+                <div className="flex items-center gap-2 p-2.5 rounded-2xl" style={{ background: theme.isDark ? 'rgba(255,255,255,0.06)' : '#f1f5f9' }}>
+                  <input
+                    type="text"
+                    value={newTopicLabel}
+                    onChange={(e) => setNewTopicLabel(e.target.value)}
+                    placeholder="Topic name (e.g. Coding, Faith)"
+                    className="sunny-input flex-1 rounded-full px-3 py-1.5 text-xs outline-none"
+                  />
+                  <input
+                    type="color"
+                    value={newTopicColor}
+                    onChange={(e) => setNewTopicColor(e.target.value)}
+                    className="w-7 h-7 rounded-full border-0 cursor-pointer bg-transparent"
+                    title="Pick topic color"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomTopic}
+                    className="px-3 py-1.5 rounded-full text-xs font-semibold bg-zinc-900 text-white cursor-pointer"
+                  >
+                    Add
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAddingTopic(false)}
+                    className="p-1 cursor-pointer"
+                    style={{ color: theme.textMuted }}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
 
               <button
                 type="submit"
